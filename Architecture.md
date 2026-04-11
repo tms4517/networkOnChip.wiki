@@ -2,7 +2,7 @@
 
 The implementation consists of a **2D mesh Network-on-Chip (NoC)** with the following key components:
 
-### Topology: 2D Mesh
+## Topology: 2D Mesh
 
 The NoC uses a 2D mesh topology where routers are arranged in a grid pattern. Each router connects to:
 - **Four neighboring routers** (North, South, East, West) - except edge routers which have fewer connections
@@ -10,7 +10,7 @@ The NoC uses a 2D mesh topology where routers are arranged in a grid pattern. Ea
 a communication protocol that an IP block can understand; the other converts
 a communication protocol from IP blocks to packets that can be routed.
 
-### Packet Format
+## Packet Format
 
 The top level module : `noc.sv` contains the following parameters:
 1. `GRID_WIDTH`: Sets the number of routers along the x and y axis to create an
@@ -31,7 +31,7 @@ And the full default NoC packet width is:
 69 (APB payload) + 2 (Dst Row) + 2 (Dst Col) = 73 bits
 ```
 
-### Routing Algorithm: XY Routing
+## Routing Algorithm: XY Routing
 
 Each router implements deterministic **XY routing**:
 1. **X-dimension first:** Packets move horizontally (East/West) until reaching the destination column
@@ -40,7 +40,7 @@ Each router implements deterministic **XY routing**:
 
 This simple address-based routing eliminates the need for routing tables.
 
-### Router
+## Router
 
 ![mesh](docs/router_arch.svg)
 
@@ -49,7 +49,9 @@ main stages:
 
 1. **Input buffering (5 independent FIFOs):**
     One FIFO is instantiated per ingress port: `NI`, `North`, `South`, `East`,
-    and `West`. Each FIFO accepts data on a ready/valid handshake
+    and `West`. The FIFO depth can be configured by setting the top-level
+    parameter `FIFO_ADDRESS_WIDTH`.
+    Each FIFO accepts data on a ready/valid handshake
     (`i_<port>Valid && o_<port>Ready`) and exposes:
     - `fifoHasPacket` to indicate non-empty status
     - `fifoReadData` as the head packet
@@ -87,6 +89,6 @@ main stages:
    transfer occurs, i.e. when any `o_<out>Valid && i_<out>Ready` is true. This
    prevents dropping packets when downstream is stalled.
 
-### Network Interface (NI)
+## Network Interface (NI)
 
 TODO
