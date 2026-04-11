@@ -12,8 +12,3 @@
 
 - **[pa_noc.sv](rtl/pa_noc.sv):** Package containing parameter definitions and packet format constants.
 
-### Limitations
-
-**Known Issue:** Inputs from the Network Interface and neighboring routers (North, South, East, and West) are currently combined using simple OR logic. This creates a critical limitation: if a router receives simultaneous inputs from multiple sources, packet data becomes corrupted.
-
-**Future Work:** Replace the OR gate with FIFO buffering and implement backpressure mechanisms to handle simultaneous arrivals correctly.
