@@ -39,3 +39,54 @@ Each router implements deterministic **XY routing**:
 3. **Local delivery:** When router coordinates match the destination, the packet is forwarded to the local NI
 
 This simple address-based routing eliminates the need for routing tables.
+
+### Router
+
+![mesh](docs/router_arch.svg)
+
+The router datapath in `router.sv` is organized as a small pipeline with three
+main stages:
+
+1. **Input buffering (5 independent FIFOs):**
+    One FIFO is instantiated per ingress port: `NI`, `North`, `South`, `East`,
+    and `West`. Each FIFO accepts data on a ready/valid handshake
+    (`i_<port>Valid && o_<port>Ready`) and exposes:
+    - `fifoHasPacket` to indicate non-empty status
+    - `fifoReadData` as the head packet
+    - `fifoReadEn` from the arbiter to pop one packet
+
+2. **Arbitration (single winner each cycle):**
+    A central round-robin arbiter observes all `fifoHasPacket` signals and
+    chooses one input FIFO. It outputs:
+    - `packet` (selected head-of-line packet)
+    - `packetIsValid`
+    - one-hot `fifoReadEn`
+
+3. **Decode + XY route selection:**
+    The selected packet destination is decoded from the low bits:
+    - `destinationCol = packet[COORD_WIDTH-1:0]`
+    - `destinationRow = packet[2*COORD_WIDTH-1:COORD_WIDTH]`
+
+    Routing policy is deterministic XY:
+    - If `destinationCol > ROUTER_COL`: send **East**
+    - If `destinationCol < ROUTER_COL`: send **West**
+    - If `destinationCol == ROUTER_COL` and `destinationRow > ROUTER_ROW`: send
+       **South**
+    - If `destinationCol == ROUTER_COL` and `destinationRow < ROUTER_ROW`: send
+       **North**
+    - If row and column both match local coordinates: send to local **NI**
+
+### Router Interface Behavior
+
+- **Ingress flow control:** each input has backpressure from FIFO-full state,
+   so `o_<in>Ready = !fifoFull`.
+- **Egress signaling:** outputs (`o_east`, `o_west`, `o_north`, `o_south`,
+   `o_ni`) and their valid signals are registered, giving stable cycle-based
+   handshake behavior.
+- **Arbiter advance condition:** the arbiter advances only after a real output
+   transfer occurs, i.e. when any `o_<out>Valid && i_<out>Ready` is true. This
+   prevents dropping packets when downstream is stalled.
+
+### Network Interface (NI)
+
+TODO
