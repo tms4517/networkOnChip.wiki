@@ -19,16 +19,10 @@ The top level module : `noc.sv` contains the following parameters:
    Default = APB_PAYLOAD_WIDTH = 69.
 
 ```text
-// -------------------------------------------------------------------------------
-// |68            37|36             5|4      |3                0|
-// |PADDR (32 bits) |PWDATA (32 bits)|PWRITE |PSTRB (4 bits)   |
-// -------------------------------------------------------------------------------
-```
-
-So the APB payload width is:
-
-```text
-32 (PADDR) + 32 (PWDATA) + 1 (PWRITE) + 4 (PSTRB) = 69 bits
+-------------------------------------------------------------------------------
+|68            37|36             5|4      |3               0|
+|PADDR (32 bits) |PWDATA (32 bits)|PWRITE |PSTRB (4 bits)   |
+ -------------------------------------------------------------------------------
 ```
 
 And the full default NoC packet width is:
@@ -45,8 +39,3 @@ Each router implements deterministic **XY routing**:
 3. **Local delivery:** When router coordinates match the destination, the packet is forwarded to the local NI
 
 This simple address-based routing eliminates the need for routing tables.
-
-**NOTE: (for tag: v1.0.0)**
-- The `GRID_WIDTH` parameter is fixed to 4. In a future release, the destination
-row and column bit width will be parameterisable to support any mesh
-configuration.
