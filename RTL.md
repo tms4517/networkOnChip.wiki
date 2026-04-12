@@ -16,3 +16,8 @@
 
 - **[synchronousFifo.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/synchronousFifo.sv):** Parameterized single-clock FIFO used at router inputs for buffering and backpressure, with pointer-based full/empty detection.
 
+## Mesh
+
+[mesh_topology.drawio](docs/mesh_topology.drawio)
+
+
