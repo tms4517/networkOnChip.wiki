@@ -40,3 +40,49 @@ Boundary routers are explicitly tied off (no wraparound links):
 - Bottom row has no South input.
 - Left column has no West input.
 - Right column has no East input.
+
+## Routers
+
+Each router has 5 ingress channels and 5 egress channels:
+`NI`, `North`, `South`, `East`, and `West`.
+
+Each ingress source is associated with 3 I/O signals:
+
+1. `i_<>`: packet data bus entering the router from NI or a neighboring router.
+2. `i_<>Valid`: asserted by the sender when `i_<>` holds a valid packet.
+3. `o_<>Ready`: asserted by this router when it can accept a packet on that
+	ingress (for example, input FIFO is not full).
+
+Each egress destination is associated with 3 I/O signals:
+
+1. `o_<>`: packet data bus leaving the router toward NI or a neighboring router.
+2. `o_<>Valid`: asserted by this router when `o_<>` carries a valid packet.
+3. `i_<>Ready`: asserted by the receiver when it is ready to consume the
+	outgoing packet.
+
+A transfer occurs only when `Valid` and `Ready` are both high in the same
+cycle. This handshake allows backpressure to propagate through the mesh without
+losing packets.
+
+### Ingress Buffering
+
+Each of the 5 ingress ports feeds its own independent `synchronousFifo`. The
+flow of packets to the FIFOs is as follows:
+
+1. **Ingress → FIFO write:**
+   - Each ingress port (e.g., `i_ni`, `i_north`, etc.) delivers a packet
+     (`i_<>`) plus a valid signal (`i_<>Valid`).
+   - The router asserts `o_<>Ready = !fifoFull` to indicate it can accept data.
+   - When `i_<>Valid && o_<>Ready` are both high, the packet is written into
+     the corresponding FIFO at the rising clock edge.
+
+2. **FIFO output → Arbiter inputs:**
+   - Each FIFO outputs:
+     - `fifoReadData`: the head-of-line (oldest) packet.
+     - `fifoHasPacket`: asserted when FIFO is non-empty.
+   - All five `fifoHasPacket` signals are collected and presented to a single
+     `arbiter` module as a request vector.
+   - All five `fifoReadData` buses are also multiplexed to the arbiter.
+
+![North Ingress Flow diagram](docs/ingress_flow.svg).
+
