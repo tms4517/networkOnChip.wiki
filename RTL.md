@@ -18,6 +18,6 @@
 
 ## Mesh
 
-[mesh_topology.drawio](docs/mesh_topology.svg)
+![mesh_topology](docs/mesh_topology.svg)
 
 
