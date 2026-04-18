@@ -53,7 +53,7 @@ Each ingress source is associated with 3 I/O signals:
 1. `i_<>`: packet data bus entering the router from NI or a neighboring router.
 2. `i_<>Valid`: asserted by the sender when `i_<>` holds a valid packet.
 3. `o_<>Ready`: asserted by this router when it can accept a packet on that
-	ingress (for example, input FIFO is not full).
+	ingress (i.e input FIFO is not full).
 
 Each egress destination is associated with 3 I/O signals:
 
@@ -68,8 +68,8 @@ losing packets.
 
 ### Ingress Buffering
 
-Each of the 5 ingress ports feeds its own independent `synchronousFifo`. The
-flow of packets to the FIFOs is as follows:
+Each of the 5 ingress ports feeds its own independent `synchronousFifo`. In the
+diagram above, only a single ingress source and FIFO has been shown. The flow of packets to the FIFOs is as follows:
 
 1. **Ingress → FIFO write:**
    - Each ingress port (e.g., `i_ni`, `i_north`, etc.) delivers a packet
@@ -86,24 +86,34 @@ flow of packets to the FIFOs is as follows:
      `arbiter` module as a request vector.
    - All five `fifoReadData` buses are also multiplexed to the arbiter.
 
-TODO:
 ### Arbitration
 
 **Arbiter selection:**
    - The arbiter uses a round-robin policy to select one input FIFO per cycle
-     (via `roundRobinArbiter`), ensuring fairness across all five ports.
-   - When a FIFO is granted, the arbiter:
+     (via `roundRobinArbiter`), ensuring fairness across all five ingress
+     sources.
+   - A grant identifies exactly one FIFO whose head-of-line packet is presented
+     on the shared `packet` bus.
+   - While downstream is stalled, the grant is held (not rotated), so the same
+     packet remains selected and visible.
+   - The grant rotates only after an acknowledged transfer (`Valid && Ready`),
+     which prevents skipping over blocked traffic and preserves fairness.
+   - For the granted FIFO, the arbiter:
      - Multiplexes its `fifoReadData` onto the output `packet` bus.
      - Asserts `o_packetIsValid` (only if the granted FIFO is non-empty).
-     - Generates a one-hot `fifoReadEn` signal that pops the selected FIFO.
-   - The `fifoReadEn` is held stable until the downstream routing stage
-     acknowledges the packet transfer via `packetForwarded`, preventing
-     premature FIFO pops when egress is blocked.
+     - Asserts one-hot `fifoReadEn` only when `i_arbiterReady` is high.
+   - Because `fifoReadEn` is gated by `i_arbiterReady`, a FIFO entry is popped
+     only when the packet is actually accepted by an output interface, avoiding
+     premature pops during backpressure.
 
-Net effect: Five independent ingress sources are buffered in FIFOs and
-arbitrated fairly to drive a single shared router datapath toward the routing
-and forwarding logic.
+**Arbitration timeline (conceptual):**
+1. One or more FIFOs have `fifoHasPacket=1`.
+2. Round-robin chooses one requester as `grant`.
+3. The selected FIFO head appears on `packet`, and `o_packetIsValid=1`.
+4. If no egress handshake occurs, `i_arbiterReady=0`: grant is held and no FIFO
+   is popped.
+5. When an egress handshake occurs, `i_arbiterReady=1`: the granted FIFO pops,
+   and round-robin advances for the next arbitration.
 
-For a visual example of this flow, see the
-
-
+Only the selected egress asserts its `o_<>Valid`; all other egress valids remain
+deasserted for that packet, so one packet targets one output port at a time.
