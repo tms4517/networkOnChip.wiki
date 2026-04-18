@@ -43,6 +43,8 @@ Boundary routers are explicitly tied off (no wraparound links):
 
 ## Routers
 
+![ingress_flow](docs/ingress_flow.svg)
+
 Each router has 5 ingress channels and 5 egress channels:
 `NI`, `North`, `South`, `East`, and `West`.
 
