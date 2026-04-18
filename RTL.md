@@ -86,5 +86,24 @@ flow of packets to the FIFOs is as follows:
      `arbiter` module as a request vector.
    - All five `fifoReadData` buses are also multiplexed to the arbiter.
 
-![North Ingress Flow diagram](docs/ingress_flow.svg).
+TODO:
+### Arbitration
+
+**Arbiter selection:**
+   - The arbiter uses a round-robin policy to select one input FIFO per cycle
+     (via `roundRobinArbiter`), ensuring fairness across all five ports.
+   - When a FIFO is granted, the arbiter:
+     - Multiplexes its `fifoReadData` onto the output `packet` bus.
+     - Asserts `o_packetIsValid` (only if the granted FIFO is non-empty).
+     - Generates a one-hot `fifoReadEn` signal that pops the selected FIFO.
+   - The `fifoReadEn` is held stable until the downstream routing stage
+     acknowledges the packet transfer via `packetForwarded`, preventing
+     premature FIFO pops when egress is blocked.
+
+Net effect: Five independent ingress sources are buffered in FIFOs and
+arbitrated fairly to drive a single shared router datapath toward the routing
+and forwarding logic.
+
+For a visual example of this flow, see the
+
 
