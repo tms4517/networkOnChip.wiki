@@ -101,30 +101,7 @@ Total: 6 router hops, expected delivery within ~8–10 posedges after acceptance
 - Correct NI handshake (valid/ready) at source and destination.
 - Single in-flight packet correctness; no contention.
 
-**VCD file:** `tb/waveform_single.vcd`
-
-**Signals to view in GTKWave:**
-
-| Signal | Why |
-|--------|-----|
-| `noc.clk` | Clock reference |
-| `noc.i_arst_n` | Verify reset is released before traffic |
-| `noc.i_niToRouterValid[0]` | Bit 0 = router (0,0) NI valid; shows injection cycle |
-| `noc.o_niToRouterReady[0]` | Router (0,0) accepted the packet |
-| `noc.o_routerToNiValid[14]` | Bit 14 = router (3,2) (index = 3×4+2 = 14); goes high on delivery |
-| `noc.o_routerToNi[*]` | Packet bus at router (3,2) to verify `0x123456789ABCDEF0` |
-
-**Suggested screenshot window:**
-
-From reset release (`i_arst_n` rising edge) to the cycle where
-`o_routerToNiValid[14]` goes high. This is typically **t=10 to t=30** in
-`waveform_single.vcd` half-edge units. Annotate the posedge where
-`o_niToRouterReady[0]` first goes high (packet accepted) and the posedge where
-`o_routerToNiValid[14]` first goes high (packet delivered).
-
----
-
-### Test 3 — Multi-Source Contention (`tb_noc_multi_to_one.cpp` → `waveform_multi_to_one.vcd`)
+### Test 3 — Multi-Source Contention (`tb_noc_multi_to_one.cpp`)
 
 **What it tests:**
 
@@ -155,24 +132,3 @@ resolve collisions without dropping or duplicating any packet.
 - Round-robin fairness under contention.
 - No packet loss or duplication when multiple paths converge on one destination.
 - Correct identification of which payload belongs to which sender.
-
-**VCD file:** `tb/waveform_multi_to_one.vcd`
-
-**Signals to view in GTKWave:**
-
-| Signal | Why |
-|--------|-----|
-| `noc.clk` | Clock reference |
-| `noc.i_arst_n` | Reset boundary |
-| `noc.i_niToRouterValid` | All four corner bits go high simultaneously after reset |
-| `noc.o_niToRouterReady` | Watch all four source bits; they may be accepted in different cycles |
-| `noc.o_routerToNiValid[5]` | Bit 5 = router (1,1) (index = 1×4+1 = 5); pulses once per delivered packet |
-| `noc.o_routerToNi[*]` | Packet payload at (1,1) NI; each pulse carries a different sender payload |
-
-**Suggested screenshot window:**
-
-From reset release to the last `o_routerToNiValid[5]` pulse (all four payloads
-delivered). This is typically **t=12 to t=80** in `waveform_multi_to_one.vcd`
-half-edge units. The four pulses of `o_routerToNiValid[5]` are the key events;
-annotate each pulse with the corresponding sender payload from the `o_routerToNi`
-bus to confirm all four unique payloads arrive without loss.
