@@ -117,3 +117,57 @@ diagram above, only a single ingress source and FIFO has been shown. The flow of
 
 Only the selected egress asserts its `o_<>Valid`; all other egress valids remain
 deasserted for that packet, so one packet targets one output port at a time.
+
+**Example: Ingress Valid to Egress Handshake**
+
+The timing below shows one packet entering from NI (`i_niValid`) and being
+routed to the East port. It includes one cycle of downstream backpressure
+(`i_eastReady=0`) to show how the arbiter holds grant and delays FIFO pop until
+an actual transfer.
+
+![ingress_flow](docs/ingressToEgress.svg)
+
+<!-- ```wavedrom
+{ "signal": [
+  {"name":"clk",             "wave":"p......"},
+  {"name":"i_niValid",        "wave":"01....."},
+  {"name":"o_niReady",        "wave":"1......"},
+  {"name":"niFifoWriteEn",    "wave":"01....."},
+  {"name":"niFifoHasPacket",  "wave":"0.1...."},
+  {"name":"grant[NI]",        "wave":"0..1..."},
+  {"name":"packetIsValid",    "wave":"0..1..."},
+  {"name":"o_eastValid",      "wave":"0...11."},
+  {"name":"i_eastReady",      "wave":"0...01."},
+  {"name":"packetForwarded",  "wave":"0....10"},
+  {"name":"fifoReadEn[NI]",   "wave":"0....10"}
+],
+  "head": {"text":"C0   C1   C2   C3   C4   C5   C6"}
+}
+``` -->
+
+Cycle-by-cycle explanation:
+
+1. **C1 (ingress handshake):** `i_niValid=1` and `o_niReady=1`, so
+  `niFifoWriteEn=1` and the packet is written into NI FIFO at the clock edge.
+2. **C2 (packet becomes requestable):** `niFifoHasPacket=1`; the arbiter can
+  now select NI.
+3. **C3 (arbiter selects NI):** `grant[NI]=1` and `packetIsValid=1`, so the
+  selected packet is now presented to routing logic.
+4. **C4 (egress valid, still stalled):** East is the selected direction, so
+  `o_eastValid=1`, but `i_eastReady=0`; no transfer completes yet.
+5. **C5 (accepted transfer):** `o_eastValid=1` and `i_eastReady=1` in the same
+  cycle; router asserts `packetForwarded=1`.
+6. **C5 consequence for arbiter/FIFO:** `packetForwarded` drives arbiter
+  ready/ack, so `fifoReadEn[NI]=1` in this accepted-transfer cycle and the NI
+  FIFO is popped at the edge.
+7. **C6 onward (next arbitration):** after the acknowledged transfer, the
+  round-robin arbiter can rotate to the next requester.
+
+Notes:
+
+- `niFifoWriteEn` is not a top-level port; it is the internal write-enable
+  condition (`i_niValid && o_niReady`) shown for clarity.
+- In this specific waveform, `i_niValid` remains high after C1 (`01.....`),
+  so additional ingress writes could occur while `o_niReady` stays high.
+- `packetForwarded` and `fifoReadEn[NI]` pulse only on the real egress
+  ready/valid handshake, which is why blocked egress does not pop FIFO data.
