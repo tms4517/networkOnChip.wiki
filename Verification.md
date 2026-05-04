@@ -6,7 +6,14 @@ All tests are built and run from the repo root with:
 
 ```bash
 cd /proj/meru_c2c_fe_1/users/tsanghav/networkOnChip
-make directedTb TEST=<1|2|3> [options]
+```
+
+---
+
+## nocStructure
+
+```bash
+make nocStructureTb TEST=<1|2|3> [options]
 ```
 
 **Options common to all tests:**
@@ -35,11 +42,9 @@ make directedTb TEST=<1|2|3> [options]
 | `DST_COL` | `1` | Column coordinate of the shared destination router. |
 | `TIMEOUT_CYCLES` | `512` | Number of posedges to wait per sender after its packet is accepted before declaring a timeout. Set higher than Test 2 to accommodate the additional contention latency. |
 
----
+### Directed Tests
 
-## Directed Tests
-
-### Test 1 — Random Traffic (`tb_noc.cpp`)
+#### Test 1 — Random Traffic (`tb_noc.cpp`)
 
 **What it tests:**
 
@@ -77,7 +82,7 @@ Then row: src_row=3 > dst_row=0 → move North.
 
 ![test1](docs/test1.png)
 
-### Test 2 — Single Deterministic Packet (`tb_noc_single_packet.cpp`)
+#### Test 2 — Single Deterministic Packet (`tb_noc_single_packet.cpp`)
 
 **What it tests:**
 
@@ -101,7 +106,7 @@ Total: 6 router hops, expected delivery within ~8–10 posedges after acceptance
 - Correct NI handshake (valid/ready) at source and destination.
 - Single in-flight packet correctness; no contention.
 
-### Test 3 — Multi-Source Contention (`tb_noc_multi_to_one.cpp`)
+#### Test 3 — Multi-Source Contention (`tb_noc_multi_to_one.cpp`)
 
 **What it tests:**
 
@@ -132,3 +137,51 @@ resolve collisions without dropping or duplicating any packet.
 - Round-robin fairness under contention.
 - No packet loss or duplication when multiple paths converge on one destination.
 - Correct identification of which payload belongs to which sender.
+
+---
+
+## niApbInitiator
+
+```bash
+make niApbInitiatorTb [options]
+```
+
+**Options:**
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GRID_WIDTH` | `4` | Side length of the router mesh. |
+| `MAX_SIM_TIME` | `5000` | Maximum number of simulation half-edges before forced termination. |
+| `TIMEOUT_CYCLES` | `512` | Number of posedges to wait for PREADY or packet delivery before declaring a timeout failure. |
+
+### APB Initiator NI Test (`tb_niApbInitiator.cpp`)
+
+**What it tests:**
+
+Drives a sequence of APB write transactions through the `niApbInitiator` network
+interface at router (0,0) and verifies that packets arrive at the correct
+destination router NI output with the expected payload fields intact. The
+testbench uses an address map with four entries to route transactions to
+different destination routers based on the APB address.
+
+Four back-to-back APB writes are issued:
+
+| Test | Address | Write Data | Destination |
+|------|---------|------------|-------------|
+| 0 | `0x00001000` | `0xDEADBEEF` | (0,1) |
+| 1 | `0x10000004` | `0xCAFEBABE` | (1,0) |
+| 2 | `0x20000008` | `0x12345678` | (1,1) |
+| 3 | `0x3000000C` | `0xA5A5A5A5` | (3,3) |
+
+For each transaction the testbench:
+1. Drives the APB setup and access phases.
+2. Waits for `PREADY` from the NI (timeout = `TIMEOUT_CYCLES`).
+3. After acceptance, monitors the destination router's NI output for a valid packet.
+4. Decodes the arriving packet and checks `PADDR`, `PWDATA`, `PWRITE`, and `PSTRB` against expected values.
+
+**What it covers:**
+- APB-to-packet serialisation correctness in `niApbInitiator`.
+- Address-map lookup and destination coordinate encoding.
+- End-to-end packet delivery through the mesh for multiple destinations.
+- APB handshake protocol (PSEL/PENABLE/PREADY) compliance.
+- Payload integrity across varying hop distances.
