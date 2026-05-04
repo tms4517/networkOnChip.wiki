@@ -185,3 +185,21 @@ For each transaction the testbench:
 - End-to-end packet delivery through the mesh for multiple destinations.
 - APB handshake protocol (PSEL/PENABLE/PREADY) compliance.
 - Payload integrity across varying hop distances.
+
+**Timing diagram:**
+
+![niApbInitiator waveform](docs/niApbInitiator_waveform.png)
+
+The waveform shows the four APB write transactions executing sequentially:
+
+- **Reset phase (0–~8ps):** `i_arst_n` is held low for 5 cycles, all APB signals idle.
+- **Test 0 (~10ps):** `i_paddr = 0x00001000`, `i_pwdata = 0xDEADBEEF`, `i_pstrb = 0xF`. The APB two-phase handshake occurs (PSEL→PENABLE) and `o_pready` pulses once the NI accepts the packet. The first `isDestination` signal pulses shortly after — the packet arrived at router (0,1).
+- **Test 1 (~25ps):** `i_paddr = 0x10000004`, `i_pwdata = 0xCAFEBABE`. Same handshake pattern. The second `isDestination` pulses — packet delivered to (1,0).
+- **Test 2 (~40ps):** `i_paddr = 0x20000008`, `i_pwdata = 0x12345678`. Third `isDestination` pulses — packet delivered to (1,1).
+- **Test 3 (~60ps):** `i_paddr = 0x3000000C`, `i_pwdata = 0xA5A5A5A5`. This is the longest route (to (3,3)), so there is more latency between `o_pready` and the fourth `isDestination` pulse.
+
+Key observations:
+- Each transaction completes fully (PREADY asserted, packet received at destination) before the next APB write begins — the testbench is sequential.
+- `o_pslverr` stays low throughout — no address-map lookup errors.
+- The `isDestination` signals fire at staggered times matching hop distance: (0,1) is 1 hop, (1,0) is 1 hop, (1,1) is 2 hops, (3,3) is 6 hops — visible as increasing delay between acceptance and arrival for Test 3.
+- `o_prdata` remains zero since these are write-only transactions.
