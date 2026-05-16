@@ -2,11 +2,7 @@
 
 **Building and Running**
 
-All tests are built and run from the repo root with:
-
-```bash
-cd /proj/meru_c2c_fe_1/users/tsanghav/networkOnChip
-```
+All tests are built and run from the repo root.
 
 ---
 
@@ -203,3 +199,77 @@ Key observations:
 - `o_pslverr` stays low throughout — no address-map lookup errors.
 - The `isDestination` signals fire at staggered times matching hop distance: (0,1) is 1 hop, (1,0) is 1 hop, (1,1) is 2 hops, (3,3) is 6 hops — visible as increasing delay between acceptance and arrival for Test 3.
 - `o_prdata` remains zero since these are write-only transactions.
+
+---
+
+## niApbTarget
+
+```bash
+make niApbTargetTb [options]
+```
+
+**Options:**
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GRID_WIDTH` | `4` | Side length of the router mesh. |
+| `MAX_SIM_TIME` | `10000` | Maximum number of simulation half-edges before forced termination. |
+| `TIMEOUT_CYCLES` | `512` | Number of posedges to wait for packet acceptance, APB completion, or read response before declaring a timeout failure. |
+
+### APB Target NI Test (`tb_niApbTarget.cpp`)
+
+**What it tests:**
+
+Injects NoC request packets at a source router (0,0) destined for an
+`niApbTarget` connected at router (1,1). The target NI unpacks each packet,
+drives a full APB transaction (setup + access phase) to a simple 4-register
+slave model, and — for read transactions — sends a response packet carrying
+`PRDATA` back through the mesh to the source router.
+
+The testbench exercises both write and read paths in sequence:
+
+| Test | Type | Address | Write Data | Expected Read Data |
+|------|------|---------|------------|--------------------|
+| 0 | Write | `0x00000000` | `0xDEADBEEF` | — |
+| 1 | Write | `0x00000004` | `0xCAFEBABE` | — |
+| 2 | Read  | `0x00000000` | — | `0xDEADBEEF` |
+| 3 | Read  | `0x00000004` | — | `0xCAFEBABE` |
+| 4 | Read  | `0x00000008` | — | `0xCCCC2222` |
+| 5 | Read  | `0x0000000C` | — | `0xDDDD3333` |
+
+Tests 0–1 write known values into slave registers 0 and 1. Tests 2–3 read them
+back and verify the response packet carries the correct data. Tests 4–5 read
+unmodified registers (initialised to `0xCCCC2222` and `0xDDDD3333` at reset) to
+confirm the slave model and read path work independently of the write path.
+
+For each test the C++ driver:
+1. Packs the APB fields (PADDR, PWDATA, PWRITE, PSTRB) into a NoC packet with destination coordinates (1,1).
+2. Drives the packet on the source router's NI input and waits for ready handshake.
+3. For writes: waits for the APB `PSEL` monitor to deassert (transaction complete).
+4. For reads: waits for a response packet at the source router's NI output, then extracts `PRDATA` from the PWDATA field position and compares against the expected value.
+
+**What it covers:**
+- Packet-to-APB deserialisation correctness in `niApbTarget`.
+- Full APB protocol generation (PSEL → PENABLE → PREADY handshake).
+- Write path: payload fields correctly driven to slave.
+- Read path: round-trip through the mesh — request packet in, APB read, response packet back.
+- Response packet routing: `RESP_DST_ROW`/`RESP_DST_COL` parameters correctly encode the return destination.
+- No stale data: each read returns the correct register value, not a leftover from a previous transaction.
+
+**APB slave model (in `tb_niApbTarget_top.sv`):**
+
+The testbench wrapper includes a zero-wait-state APB slave with 4 word-aligned
+32-bit registers. It asserts `PREADY` in the same cycle as `PENABLE` (no wait
+states) and never asserts `PSLVERR`. Register select uses `PADDR[3:2]`. Reset
+values:
+
+| Register | Address | Reset Value |
+|----------|---------|-------------|
+| 0 | `0x0` | `0xAAAA0000` |
+| 1 | `0x4` | `0xBBBB1111` |
+| 2 | `0x8` | `0xCCCC2222` |
+| 3 | `0xC` | `0xDDDD3333` |
+
+After Test 0 writes `0xDEADBEEF` to register 0 and Test 1 writes `0xCAFEBABE`
+to register 1, the read tests confirm these new values are returned while
+registers 2–3 retain their reset values.
