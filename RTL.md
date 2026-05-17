@@ -16,6 +16,10 @@
 
 - **[synchronousFifo.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/synchronousFifo.sv):** Parameterized single-clock FIFO used at router inputs for buffering and backpressure, with pointer-based full/empty detection.
 
+- **[niApbInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/niApbInitiator.sv):** APB-master-side network interface. Accepts APB transactions, performs address-map lookup to determine destination coordinates, packs the APB fields into a NoC packet with embedded source coordinates (`SRC_ROW`/`SRC_COL`), and drives the packet into the mesh. For reads, it waits for a response packet carrying PRDATA.
+
+- **[niApbTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/niApbTarget.sv):** APB-slave-side network interface. Receives request packets from the mesh, extracts source coordinates and APB fields, drives APB transactions to the local slave, and for reads assembles a response packet routed back to the original initiator using the extracted source coordinates. Parameterized with `MY_ROW`/`MY_COL` to identify its own position for the response packet's source field.
+
 ## Mesh
 
 ![mesh_topology](docs/mesh_topology.svg)

@@ -28,7 +28,16 @@ The top level module : `noc.sv` contains the following parameters:
 And the full default NoC packet width is:
 
 ```text
-69 (APB payload) + 2 (Dst Row) + 2 (Dst Col) = 73 bits
+69 (APB payload) + 2 (Src Row) + 2 (Src Col) + 2 (Dst Row) + 2 (Dst Col) = 77 bits
+```
+
+The full packet layout (LSB-first):
+
+```text
+---------------------------------------------------------------------------------
+|76            8|7    6|5    4|3              2|1              0|
+|Payload (69b)  |SrcRow|SrcCol|Dst Row (2 bits)|Dst Col (2 bits)|
+---------------------------------------------------------------------------------
 ```
 
 ## Routing Algorithm: XY Routing
@@ -69,6 +78,10 @@ main stages:
     - `destinationCol = packet[COORD_WIDTH-1:0]`
     - `destinationRow = packet[2*COORD_WIDTH-1:COORD_WIDTH]`
 
+    Source coordinates occupy `packet[4*COORD_WIDTH-1:2*COORD_WIDTH]` but are
+    not inspected by the router — they are carried transparently for use by
+    the destination NI.
+
     Routing policy is deterministic XY:
     - If `destinationCol > ROUTER_COL`: send **East**
     - If `destinationCol < ROUTER_COL`: send **West**
@@ -91,4 +104,30 @@ main stages:
 
 ## Network Interface (NI)
 
-TODO
+The NoC provides two network interface modules that bridge between the mesh
+packet transport and the APB protocol:
+
+### niApbInitiator
+
+Sits between an APB master and a router NI port. On every APB access phase it:
+1. Decodes the address against a configurable address map to determine the
+   destination router coordinates.
+2. Packs the APB fields (PADDR, PWDATA, PWRITE, PSTRB) into the payload.
+3. Assembles the full packet with source coordinates (`SRC_ROW`/`SRC_COL`
+   parameters) and the decoded destination coordinates.
+4. Drives the packet into the mesh and stalls the APB bus until accepted.
+5. For reads: waits for a response packet carrying PRDATA back from the target.
+
+### niApbTarget
+
+Sits between a router NI port and an APB slave. On receiving a request packet:
+1. Extracts the source coordinates from the incoming packet (for response
+   routing).
+2. Unpacks the APB payload fields.
+3. Drives a full APB transaction (setup + access phase) to the local slave.
+4. For reads: assembles a response packet with its own position as source
+   (`MY_ROW`/`MY_COL`) and the original requester's coordinates as destination,
+   then sends it back through the mesh.
+
+This dynamic source-based response routing allows multiple initiators to
+coexist on the mesh without requiring hardcoded return-path parameters.

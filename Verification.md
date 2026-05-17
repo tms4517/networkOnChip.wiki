@@ -243,17 +243,17 @@ unmodified registers (initialised to `0xCCCC2222` and `0xDDDD3333` at reset) to
 confirm the slave model and read path work independently of the write path.
 
 For each test the C++ driver:
-1. Packs the APB fields (PADDR, PWDATA, PWRITE, PSTRB) into a NoC packet with destination coordinates (1,1).
+1. Packs the APB fields (PADDR, PWDATA, PWRITE, PSTRB) into a NoC packet with source coordinates (0,0) and destination coordinates (1,1).
 2. Drives the packet on the source router's NI input and waits for ready handshake.
 3. For writes: waits for the APB `PSEL` monitor to deassert (transaction complete).
-4. For reads: waits for a response packet at the source router's NI output, then extracts `PRDATA` from the PWDATA field position and compares against the expected value.
+4. For reads: waits for a response packet at the source router's NI output, then extracts `PRDATA` from the PWDATA field position and compares against the expected value. The response is dynamically routed back using the source coordinates from the original request.
 
 **What it covers:**
 - Packet-to-APB deserialisation correctness in `niApbTarget`.
 - Full APB protocol generation (PSEL → PENABLE → PREADY handshake).
 - Write path: payload fields correctly driven to slave.
 - Read path: round-trip through the mesh — request packet in, APB read, response packet back.
-- Response packet routing: `RESP_DST_ROW`/`RESP_DST_COL` parameters correctly encode the return destination.
+- Response packet routing: source coordinates extracted from the incoming request are used as the response destination, enabling dynamic return routing.
 - No stale data: each read returns the correct register value, not a leftover from a previous transaction.
 
 **APB slave model (in `tb_niApbTarget_top.sv`):**
