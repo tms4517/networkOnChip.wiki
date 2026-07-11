@@ -145,27 +145,49 @@ main stages:
 The NoC provides two network interface modules that bridge between the mesh
 packet transport and the APB protocol:
 
+Both modules are parameterized with `MAX_NI_PER_ROUTER` and a per-instance
+`NI_ID`. When `MAX_NI_PER_ROUTER > 1` they add source/destination NI ID fields
+to the packet (see [Packet Format](#packet-format)); when it is 1 the NI ID
+fields collapse to zero width and add no overhead.
+
 ### niApbInitiator
 
 Sits between an APB master and a router NI port. On every APB access phase it:
-1. Decodes the address against a configurable address map to determine the
-   destination router coordinates.
+1. Decodes the address against a configurable address map (`ADDR_MAP`) to
+   determine the destination router coordinates, and — when
+   `MAX_NI_PER_ROUTER > 1` — the destination NI ID (`dstNiId`).
 2. Packs the APB fields (PADDR, PWDATA, PWRITE, PSTRB) into the payload.
 3. Assembles the full packet with source coordinates (`SRC_ROW`/`SRC_COL`
-   parameters) and the decoded destination coordinates.
+   parameters), the decoded destination coordinates, and — when NI IDs are
+   enabled — its own `NI_ID` as source NI ID plus the decoded destination NI ID.
 4. Drives the packet into the mesh and stalls the APB bus until accepted.
 5. For reads: waits for a response packet carrying PRDATA back from the target.
+6. If the address misses the map (`!addrHit`), the APB transaction completes
+   immediately with a `SLVERR` response and no packet is sent.
+
+A small FSM (`ST_IDLE` → `ST_READ_RESP`) tracks outstanding reads so a read
+request is not re-sent while the initiator waits for its response.
 
 ### niApbTarget
 
-Sits between a router NI port and an APB slave. On receiving a request packet:
-1. Extracts the source coordinates from the incoming packet (for response
-   routing).
-2. Unpacks the APB payload fields.
-3. Drives a full APB transaction (setup + access phase) to the local slave.
-4. For reads: assembles a response packet with its own position as source
-   (`MY_ROW`/`MY_COL`) and the original requester's coordinates as destination,
-   then sends it back through the mesh.
+Sits between a router NI port and an APB slave (this module is the APB master).
+On receiving a request packet:
+1. When `MAX_NI_PER_ROUTER > 1`, only accepts the packet if its destination NI
+   ID matches this instance's `NI_ID`; otherwise the packet is left for another
+   target on the same router port.
+2. Extracts and latches the source coordinates (and source NI ID) from the
+   incoming packet for response routing.
+3. Unpacks the APB payload fields and latches them so they remain stable across
+   APB phases.
+4. Drives a full APB transaction through its FSM
+   (`ST_IDLE` → `ST_APB_SETUP` → `ST_APB_ACCESS` → `ST_RESP`) to the local
+   slave.
+5. For reads: assembles a response packet with its own position as source
+   (`MY_ROW`/`MY_COL`) and the original requester's coordinates as destination.
+   When NI IDs are enabled it also echoes its own `NI_ID` as the response source
+   NI ID and the requester's source NI ID as the response destination NI ID, so
+   the reply is demuxed back to the correct initiator.
 
-This dynamic source-based response routing allows multiple initiators to
-coexist on the mesh without requiring hardcoded return-path parameters.
+This dynamic source-based response routing allows multiple initiators — and
+multiple NIs per router port — to coexist on the mesh without requiring
+hardcoded return-path parameters.
