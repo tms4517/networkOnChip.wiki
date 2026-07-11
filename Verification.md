@@ -273,3 +273,100 @@ values:
 After Test 0 writes `0xDEADBEEF` to register 0 and Test 1 writes `0xCAFEBABE`
 to register 1, the read tests confirm these new values are returned while
 registers 2–3 retain their reset values.
+
+---
+
+## nocApbIntegration1
+
+```bash
+make nocApbIntegration1Tb [options]
+```
+
+**Options:**
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GRID_WIDTH` | `4` | Side length of the router mesh. |
+| `MAX_SIM_TIME` | `20000` | Maximum number of simulation half-edges before forced termination. |
+| `TIMEOUT_CYCLES` | `1024` | Number of posedges to wait for `PREADY` on either initiator before declaring a timeout failure. |
+
+### Full-System APB Integration Test (`tb_nocApbIntegration1.cpp`)
+
+**What it tests:**
+
+The first full-system integration test. It wires the real `noc` mesh to **two
+`niApbInitiator` masters on different routers** and **two `niApbTarget` slaves
+on different routers**, and drives concurrent APB traffic so that each initiator
+communicates with each target. Unlike the `niApbInitiator` / `niApbTarget` unit
+tests — which inject or observe raw NoC packets on one side — this test performs
+complete APB request→response round trips through instantiated NI modules on
+both ends, proving the NoC works with multiple initiators and multiple targets
+simultaneously.
+
+Node placement (default 4×4 grid, `MAX_NI_PER_ROUTER = 1`, one NI per router):
+
+| Node | Router | Role |
+|------|--------|------|
+| Initiator 0 | (0,0) | APB master (driven by C++) |
+| Initiator 1 | (3,3) | APB master (driven by C++) |
+| Target A | (0,3) | APB slave (4 registers) |
+| Target B | (3,0) | APB slave (4 registers) |
+
+Both initiators share one address map that can reach either target:
+
+| Address range | Destination |
+|---------------|-------------|
+| `0x0000_0000 – 0x0FFF_FFFF` | Target A (0,3) |
+| `0x1000_0000 – 0x1FFF_FFFF` | Target B (3,0) |
+
+Each target is backed by a zero-wait-state APB slave with four word-aligned
+registers (select = `PADDR[3:2]`) preset at reset to distinct, per-target
+values so responses can be attributed to the correct target:
+
+| Register | Target A reset | Target B reset |
+|----------|----------------|----------------|
+| 0 | `0xA000_0000` | `0xB000_0000` |
+| 1 | `0xA111_1111` | `0xB111_1111` |
+| 2 | `0xA222_2222` | `0xB222_2222` |
+| 3 | `0xA333_3333` | `0xB333_3333` |
+
+**Concurrent stimulus:**
+
+Each initiator runs its own independent APB driver state machine, so requests
+from both initiators are in flight at the same time. To avoid write conflicts on
+shared registers, register 0 is used only for read-only baseline checks,
+Initiator 0 writes/reads register 1, and Initiator 1 writes/reads register 2.
+
+Initiator 0 transactions:
+
+| # | Type | Address | Data | Expected |
+|---|------|---------|------|----------|
+| 0 | Read  | `0x0000_0000` | — | `0xA000_0000` (Target A reg0) |
+| 1 | Read  | `0x1000_0000` | — | `0xB000_0000` (Target B reg0) |
+| 2 | Write | `0x0000_0004` | `0x0000_0001` | Target A reg1 |
+| 3 | Read  | `0x0000_0004` | — | `0x0000_0001` |
+| 4 | Write | `0x1000_0004` | `0x0000_0002` | Target B reg1 |
+| 5 | Read  | `0x1000_0004` | — | `0x0000_0002` |
+
+Initiator 1 transactions:
+
+| # | Type | Address | Data | Expected |
+|---|------|---------|------|----------|
+| 0 | Read  | `0x0000_0000` | — | `0xA000_0000` (Target A reg0) |
+| 1 | Read  | `0x1000_0000` | — | `0xB000_0000` (Target B reg0) |
+| 2 | Write | `0x0000_0008` | `0x0000_00AA` | Target A reg2 |
+| 3 | Read  | `0x0000_0008` | — | `0x0000_00AA` |
+| 4 | Write | `0x1000_0008` | `0x0000_00BB` | Target B reg2 |
+| 5 | Read  | `0x1000_0008` | — | `0x0000_00BB` |
+
+For every transaction the driver runs the APB two-phase handshake
+(PSEL → PENABLE), waits for `PREADY`, checks `PSLVERR` is low, and for reads
+compares `PRDATA` against the expected value. The test passes only when all
+12 transactions (6 per initiator) complete successfully.
+
+**What it covers:**
+- Multi-initiator operation: two APB masters injecting concurrently into the mesh.
+- Multi-target operation: two APB slaves servicing requests from both initiators.
+- Full APB request→response round trips through instantiated `niApbInitiator` and `niApbTarget` modules (not raw packet injection).
+- Dynamic source-based response routing: each read reply is steered back to the originating initiator using the source coordinates carried in the request packet.
+- Arbitration and no cross-talk: concurrent traffic is delivered without payloads being misrouted between the two initiators or two targets.
