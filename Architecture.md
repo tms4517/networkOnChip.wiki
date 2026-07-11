@@ -16,22 +16,39 @@ The top level module : `noc.sv` contains the following parameters:
 1. `GRID_WIDTH`: Sets the number of routers along the x and y axis to create an
    N x N mesh. Default = 4.
 2. `PAYLOAD_WIDTH`: Sets the width of the payload to be routed.
-   Default = APB_PAYLOAD_WIDTH = 69.
+   Default = `APB_PAYLOAD_WIDTH` = 69.
+3. `FIFO_ADDRESS_WIDTH`: Sets the depth of each router input FIFO.
+   Default = `FIFO_ADDRESS_W` = 2.
+4. `MAX_NI_PER_ROUTER`: Maximum number of NIs (initiators or targets) that can
+   share a single router port. Default = 1.
+
+The following derived (localparam) widths define the packet layout:
+- `COORD_WIDTH = $clog2(GRID_WIDTH)` — bits per row/column coordinate.
+- `NI_ID_WIDTH = (MAX_NI_PER_ROUTER > 1) ? $clog2(MAX_NI_PER_ROUTER) : 0` — bits
+  per NI ID field (0 when a router hosts a single NI, so there is no overhead).
+- `PACKET_WIDTH = PAYLOAD_WIDTH + (2 * NI_ID_WIDTH) + (COORD_WIDTH * 4)`.
+
+### APB Payload
+
+The payload carries a single APB access phase:
 
 ```text
 -------------------------------------------------------------------------------
 |68            37|36             5|4      |3               0|
 |PADDR (32 bits) |PWDATA (32 bits)|PWRITE |PSTRB (4 bits)   |
- -------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
 ```
 
-And the full default NoC packet width is:
+### Default packet (`MAX_NI_PER_ROUTER = 1`)
+
+With a single NI per router, `NI_ID_WIDTH = 0` and no ID fields are present.
+For the default 4x4 grid (`COORD_WIDTH = 2`), the packet width is:
 
 ```text
 69 (APB payload) + 2 (Src Row) + 2 (Src Col) + 2 (Dst Row) + 2 (Dst Col) = 77 bits
 ```
 
-The full packet layout (LSB-first):
+The full packet layout (MSB-first):
 
 ```text
 ---------------------------------------------------------------------------------
@@ -39,6 +56,27 @@ The full packet layout (LSB-first):
 |Payload (69b)  |SrcRow|SrcCol|Dst Row (2 bits)|Dst Col (2 bits)|
 ---------------------------------------------------------------------------------
 ```
+
+### Packet with NI IDs (`MAX_NI_PER_ROUTER > 1`)
+
+When more than one NI shares a router port, `NI_ID_WIDTH` becomes non-zero and a
+source and destination NI ID field are inserted into the packet:
+- **Source NI ID:** identifies the requesting initiator, echoed back in the
+  response so the target NI can route the reply to the correct initiator.
+- **Destination NI ID:** selects which target NI at the destination router
+  should receive the packet.
+
+The full packet layout (MSB-first) becomes:
+
+```text
+------------------------------------------------------------------------------------
+|Payload|SrcNiId|SrcRow|SrcCol|DstNiId|DstRow|DstCol|
+------------------------------------------------------------------------------------
+```
+
+The router itself never inspects the NI ID fields — they are carried
+transparently alongside the source coordinates and consumed by the destination
+NI.
 
 ## Routing Algorithm: XY Routing
 
