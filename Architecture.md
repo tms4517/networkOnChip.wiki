@@ -191,3 +191,37 @@ On receiving a request packet:
 This dynamic source-based response routing allows multiple initiators — and
 multiple NIs per router port — to coexist on the mesh without requiring
 hardcoded return-path parameters.
+
+## Sharing a router port: multiple NIs per router
+
+The mesh exposes exactly **one NI port per router**. To attach more than one APB
+agent to a single router, the design keeps three concerns strictly decoupled:
+
+| Layer | Concern | Owned by | Mechanism |
+|-------|---------|----------|-----------|
+| Routing | "for this address, which router + endpoint?" | **Initiator only** | `ADDR_MAP` (`baseAddr/endAddr → dstRow/dstCol/dstNiId`) |
+| Endpoint select | "which NI on a shared router port?" | **Network** | `NI_ID` field (`srcNiId`/`dstNiId`) in the packet |
+| Local decode | "which local slave behind a target?" | **Target only** | a *separate* local address decoder |
+
+A key invariant follows: **initiators and targets never share an address map.**
+The routing address map lives exclusively inside `niApbInitiator`; a
+`niApbTarget` only knows its own identity (`MY_ROW`/`MY_COL`/`NI_ID`) and never
+consults a map.
+
+### niRouterPort
+
+`niRouterPort` connects up to `MAX_NI_PER_ROUTER` local NIs (any mix of
+initiators and targets, each with a unique `NI_ID`) to a router's single NI
+port:
+
+- **Ingress (NI → router):** a round-robin arbiter grants one local NI per
+  cycle and advances priority after each accepted transfer, so no NI is starved.
+- **Egress (router → NI):** the incoming packet is demultiplexed to exactly one
+  local NI using its destination `NI_ID` field
+  (bits `[2*COORD_WIDTH +: NI_ID_WIDTH]`).
+
+`NI_ID` is **per-router-port-local**: `srcNiId` identifies the endpoint within
+the source router and `dstNiId` within the destination router. Responses route
+back purely by the echoed `NI_ID`, so no address map is needed on the return
+path. When `MAX_NI_PER_ROUTER == 1` the module is a transparent pass-through
+with no arbitration or demux overhead.

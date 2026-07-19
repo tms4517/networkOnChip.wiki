@@ -20,6 +20,8 @@
 
 - **[niApbTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/niApbTarget.sv):** APB-slave-side network interface. Receives request packets from the mesh, extracts source coordinates and APB fields, drives APB transactions to the local slave, and for reads assembles a response packet routed back to the original initiator using the extracted source coordinates. Parameterized with `MY_ROW`/`MY_COL` to identify its own position for the response packet's source field.
 
+- **[niRouterPort.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/niRouterPort.sv):** Shared-port multiplexer that lets up to `MAX_NI_PER_ROUTER` local network interfaces (any mix of initiators/targets) share a router's single NI port. Ingress (NI→router) uses a round-robin arbiter; egress (router→NI) demultiplexes each incoming packet to one local NI by its destination `NI_ID` field. Degenerates to a transparent pass-through when `MAX_NI_PER_ROUTER == 1`.
+
 ## Mesh
 
 ![mesh_topology](docs/mesh_topology.svg)
