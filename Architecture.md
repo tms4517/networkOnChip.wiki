@@ -282,6 +282,62 @@ Note this guarantees **isolation**, not cross-manager ordering or atomicity:
 arbitration order is not deterministic, and read-modify-write atomicity across
 managers (if required) must be provided at a higher level.
 
+### niAxiLiteTarget
+
+Sits between a router NI port and a local **AXI4-Lite subordinate**. It receives
+request packets from a remote initiator NI, unpacks the AXI4-Lite fields, and
+drives a full AXI4-Lite transaction as the **manager** towards the subordinate,
+then packs the result into a response packet routed back to the requester. It is
+the AXI4-Lite counterpart of `niApbTarget`.
+
+#### What it does
+
+1. When `MAX_NI_PER_ROUTER > 1`, only accepts a request packet whose destination
+   NI ID matches this instance's `NI_ID`; otherwise the packet is left for
+   another target sharing the router port.
+2. Extracts and latches the source coordinates (and source NI ID) from the
+   incoming packet for response routing, and unpacks/latches the AXI payload
+   (`ADDR`, `DATA`, `WSTRB`, `WRITE`) so the fields stay stable across all AXI
+   phases.
+3. **Write:** drives `AWADDR`, then `WDATA`/`WSTRB`, then captures `BRESP`.
+4. **Read:** drives `ARADDR`, then captures `RDATA`/`RRESP`.
+5. Assembles a response packet using its own position (`MY_ROW`/`MY_COL`) as the
+   source and the original requester's coordinates as the destination, echoing
+   `RDATA`/`RESP` (see the [AXI-Lite payload](#axi-lite-payload)). When NI IDs
+   are enabled it also echoes its own `NI_ID` as response source NI ID and the
+   requester's source NI ID as the response destination NI ID, so the reply is
+   demuxed back to the correct initiator.
+
+#### How it works (FSM)
+
+A single FSM handles exactly one request at a time:
+
+```text
+ST_IDLE
+  ├─ write → ST_AW → ST_W → ST_B ─┐
+  └─ read  → ST_AR → ST_R ────────┴→ ST_RESP → ST_IDLE
+```
+
+- New work is accepted **only in `ST_IDLE`**, gated by a completed router-to-NI
+  handshake (`reqAccept = i_routerToNiValid && o_routerToNiReady`), and
+  `o_routerToNiReady` is asserted only in `ST_IDLE`. A new request therefore
+  cannot be consumed until the current one has driven its AXI transaction and
+  pushed its response packet back into the mesh — this is the
+  **single-outstanding** property that keeps concurrent transactions to a shared
+  subordinate cleanly serialized.
+- `AW`/`W` (and `AR`) are separate sequential states, so the target never
+  presents `AW` and `W` simultaneously; it advances one channel at a time on
+  that channel's own ready/valid handshake.
+- Both paths converge on `ST_RESP`, which blocks until `i_niToRouterReady`
+  accepts the response packet. The response is emitted only after the local
+  subordinate has actually completed the access, so it is never premature.
+- There is **no timeout**: a subordinate that never completes a handshake parks
+  the FSM and holds the shared router port busy.
+
+This dynamic source-based response routing (shared with `niApbTarget`) lets
+multiple initiators and multiple NIs per router port coexist on the mesh without
+hardcoded return-path parameters.
+
 ## Sharing a router port: multiple NIs per router
 
 The mesh exposes exactly **one NI port per router**. To attach more than one APB
