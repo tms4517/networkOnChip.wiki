@@ -142,10 +142,25 @@ main stages:
 
 ## Network Interface (NI)
 
-The NoC provides two network interface modules that bridge between the mesh
-packet transport and the APB protocol:
+The NoC provides network interface modules that bridge between the mesh packet
+transport and a local bus protocol. Three protocol families are supported, each
+with an **initiator** NI (presents a subordinate/slave interface to a local
+manager and forwards its accesses into the mesh) and a **target** NI (drives a
+local subordinate/slave as manager on behalf of a remote initiator):
 
-Both modules are parameterized with `MAX_NI_PER_ROUTER` and a per-instance
+| Protocol | Initiator NI | Target NI | Payload width |
+|----------|--------------|-----------|---------------|
+| APB | `niApbInitiator` | `niApbTarget` | `APB_PAYLOAD_WIDTH = 69` |
+| AXI4-Lite | `niAxiLiteInitiator` | `niAxiLiteTarget` | `AXI_LITE_PAYLOAD_WIDTH = 71` |
+| AHB-Lite | `niAhbInitiator` | `niAhbTarget` | `71` (defined locally) |
+
+All NIs share the same mesh packet format, source-based response routing, and
+single-outstanding-transaction discipline; they differ only in the local bus
+protocol they speak and the payload field encoding. A given mesh instance
+carries one payload encoding at a time, selected by the top-level
+`PAYLOAD_WIDTH` parameter.
+
+Every module is parameterized with `MAX_NI_PER_ROUTER` and a per-instance
 `NI_ID`. When `MAX_NI_PER_ROUTER > 1` they add source/destination NI ID fields
 to the packet (see [Packet Format](#packet-format)); when it is 1 the NI ID
 fields collapse to zero width and add no overhead.
@@ -338,10 +353,123 @@ This dynamic source-based response routing (shared with `niApbTarget`) lets
 multiple initiators and multiple NIs per router port coexist on the mesh without
 hardcoded return-path parameters.
 
+### niAhbInitiator
+
+Sits between a local **AHB-Lite manager** and a router NI port. It presents an
+AHB-Lite **subordinate** interface to the manager and forwards each read/write
+transaction into the mesh as a request packet, then translates the returning
+response packet into the AHB-Lite data-phase response. It is the AHB-Lite
+counterpart of `niApbInitiator`.
+
+The NI models a minimal single-beat **AHB-Lite** (AMBA 3) subset: `HTRANS` is
+used only as `IDLE`/`NONSEQ` (no bursts, `SEQ`/`BUSY` are not generated), the
+1-bit `HRESP` (`OKAY`/`ERROR`) is used, and `HPROT`/`HMASTLOCK`/`HBURST` are
+omitted. Because AHB-Lite is pipelined, the control information
+(`HADDR`/`HTRANS`/`HWRITE`/`HSIZE`) is sampled in the address phase and `HWDATA`
+one cycle later in the data phase.
+
+#### What it does
+
+- **Write:** posted. Decodes `HADDR` against the configurable address map
+  (`ADDR_MAP`) to select the destination router (and, when
+  `MAX_NI_PER_ROUTER > 1`, the destination NI ID), packs the AHB fields into the
+  payload, forwards the request packet, and completes the AHB access (`OKAY`) as
+  soon as the mesh accepts it — no response round-trip is awaited (matching the
+  APB/AXI NIs).
+- **Read:** forwards a request packet with `HWRITE` cleared and stalls the data
+  phase (`HREADYOUT` low) until the response packet returns with `HRDATA` and
+  the response status.
+- **Decode miss:** if the address matches no map entry (`!addrHit`), the access
+  completes with a two-cycle AHB `ERROR` response and **no packet is injected**
+  into the mesh (handled locally).
+
+#### AHB-Lite payload
+
+The AHB-Lite payload is `71` bits, encoded (MSB-first) as:
+
+```text
+-------------------------------------------------------------------------------
+|70            39|38             7|6      5|4      2|1      |0        |
+|HADDR (32 bits) |HDATA (32 bits) |HTRANS  |HSIZE   |HWRITE |HRESP    |
+-------------------------------------------------------------------------------
+```
+
+`HDATA` carries `HWDATA` on a write request and `HRDATA` on a read response;
+`HRESP` is zero on a request and carries the AHB-Lite response (`0 = OKAY`,
+`1 = ERROR`) on a response. The width is defined locally in the AHB modules
+(`pa_noc.sv` is not modified).
+
+#### How it works (FSM)
+
+```text
+ST_IDLE → ST_SETUP
+  ├─ miss        → ST_ERR1 → ST_ERR2 → ST_IDLE
+  ├─ write, hit  → ST_SEND → ST_OKAY → ST_IDLE
+  └─ read,  hit  → ST_SEND → ST_WAIT → ST_OKAY / ST_ERR1 → ST_IDLE
+```
+
+- `ST_IDLE` samples the address phase (`HSEL && HREADY && HTRANS[1]`) and enters
+  the data phase; `ST_SETUP` captures `HWDATA` and routes to send or error.
+- `ST_SEND` holds until the mesh accepts the request; writes then complete
+  (`ST_OKAY`), reads wait in `ST_WAIT` for the response packet.
+- Error responses use the AHB-Lite two-cycle sequence (`ST_ERR1`/`ST_ERR2`:
+  `HREADYOUT=0,HRESP=1` then `HREADYOUT=1,HRESP=1`).
+- The NI holds at most **one outstanding transaction** (non-pipelined) and has
+  **no timeout**, relying on the NoC to return exactly one response per read
+  request.
+
+### niAhbTarget
+
+Sits between a router NI port and a local **AHB-Lite subordinate**. It receives
+request packets from a remote initiator NI, unpacks the AHB-Lite fields, and
+drives a full AHB-Lite transaction as the **manager** towards the subordinate;
+for reads it packs the result into a response packet routed back to the
+requester. It is the AHB-Lite counterpart of `niApbTarget`.
+
+#### What it does
+
+1. When `MAX_NI_PER_ROUTER > 1`, only accepts a request packet whose destination
+   NI ID matches this instance's `NI_ID`; otherwise the packet is left for
+   another target sharing the router port.
+2. Extracts and latches the source coordinates (and source NI ID) from the
+   incoming packet for response routing, and unpacks/latches the AHB payload
+   (`HADDR`, `HDATA`, `HWRITE`, `HSIZE`).
+3. Drives the AHB address phase (`HTRANS = NONSEQ`, `HSEL`, `HADDR`, `HWRITE`,
+   `HSIZE`) then the data phase (`HWDATA` for writes), capturing `HRDATA`/`HRESP`
+   when the slave completes.
+4. **Write:** posted — the access completes locally with **no response packet**
+   (matching `niApbTarget`).
+5. **Read:** assembles a response packet using its own position
+   (`MY_ROW`/`MY_COL`) as the source and the requester's coordinates as the
+   destination, echoing `HRDATA`/`HRESP` in the payload. When NI IDs are enabled
+   it also echoes its own `NI_ID` as response source NI ID and the requester's
+   source NI ID as the response destination NI ID.
+
+#### How it works (FSM)
+
+```text
+ST_IDLE → ST_ADDR → ST_DATA
+  ├─ write → ST_IDLE            (posted, no response)
+  └─ read  → ST_RESP → ST_IDLE
+```
+
+- New work is accepted **only in `ST_IDLE`** (gated by
+  `reqAccept = i_routerToNiValid && o_routerToNiReady`), giving the same
+  **single-outstanding** serialization as the APB/AXI targets.
+- `ST_ADDR` drives the address phase and `ST_DATA` the data phase, each advancing
+  on the slave's `HREADY`; reads then send the response in `ST_RESP`.
+- There is **no timeout**: a subordinate that never asserts `HREADY` parks the
+  FSM and holds the shared router port busy.
+
+The concurrency/isolation guarantees described for the AXI-Lite NIs (serialized
+at the target, arbitrated in the mesh, source-routed responses, one outstanding
+transaction per initiator) apply identically to the AHB-Lite NIs.
+
 ## Sharing a router port: multiple NIs per router
 
-The mesh exposes exactly **one NI port per router**. To attach more than one APB
-agent to a single router, the design keeps three concerns strictly decoupled:
+The mesh exposes exactly **one NI port per router**. To attach more than one bus
+agent (APB, AXI-Lite or AHB-Lite, in any mix) to a single router, the design
+keeps three concerns strictly decoupled:
 
 | Layer | Concern | Owned by | Mechanism |
 |-------|---------|----------|-----------|
@@ -350,9 +478,10 @@ agent to a single router, the design keeps three concerns strictly decoupled:
 | Local decode | "which local slave behind a target?" | **Target only** | a *separate* local address decoder |
 
 A key invariant follows: **initiators and targets never share an address map.**
-The routing address map lives exclusively inside `niApbInitiator`; a
-`niApbTarget` only knows its own identity (`MY_ROW`/`MY_COL`/`NI_ID`) and never
-consults a map.
+The routing address map lives exclusively inside the initiator NI (e.g.
+`niApbInitiator`); a target NI (e.g. `niApbTarget`) only knows its own identity
+(`MY_ROW`/`MY_COL`/`NI_ID`) and never consults a map. This holds for all three
+protocol families.
 
 ### niRouterPort
 
