@@ -154,6 +154,27 @@ local subordinate/slave as manager on behalf of a remote initiator):
 | AXI4-Lite | `niAxiLiteInitiator` | `niAxiLiteTarget` | `AXI_LITE_PAYLOAD_WIDTH = 71` |
 | AHB-Lite | `niAhbInitiator` | `niAhbTarget` | `71` (defined locally) |
 
+#### Supported protocol variants
+
+Each NI implements a deliberately minimal, **single-beat, 32-bit address /
+32-bit data** subset of its protocol. The exact variant and the signals
+carried vs. omitted are:
+
+| Protocol | Variant implemented | Data-carrying signals | Notably **not** supported |
+|----------|--------------------|-----------------------|---------------------------|
+| **APB** | AMBA 3 APB (APB3) with the AMBA 4 (APB4) `PSTRB` write strobe | `PADDR`, `PWDATA`, `PRDATA`, `PWRITE`, `PSTRB`, `PSEL`, `PENABLE`, `PREADY`, `PSLVERR` | `PPROT`, `PWAKEUP`, and other APB4/APB5 signals |
+| **AXI4-Lite** | AMBA 4 AXI4-Lite (`AXI4-Lite`) | `AWADDR`/`ARADDR`, `WDATA`/`RDATA`, `WSTRB`, `BRESP`/`RRESP` (`OKAY`/`SLVERR`/`DECERR`) | `AWPROT`/`ARPROT`, bursts, `AxSIZE`/`AxLEN`, IDs, `AxLOCK`/`AxCACHE`, exclusive access, full AXI4/AXI5 |
+| **AHB-Lite** | AMBA 3 AHB-Lite | `HADDR`, `HWDATA`/`HRDATA`, `HWRITE`, `HSIZE`, `HTRANS` (`IDLE`/`NONSEQ` only), `HSEL`, `HREADY`/`HREADYOUT`, `HRESP` (1-bit `OKAY`/`ERROR`, two-cycle) | bursts (`HBURST`, `SEQ`/`BUSY`), `HPROT`, `HMASTLOCK`, `HNONSEC`, and all AHB5 extensions (`HEXCL`, user signals) |
+
+Common characteristics across all three:
+
+- **One 32-bit access at a time** — no bursts and no pipelined/multi-outstanding
+  transactions (each initiator NI holds a single access in flight).
+- **Writes are posted** at the target (completed locally, no response packet);
+  **reads round-trip** a response packet through the mesh.
+- **No timeout** — correctness relies on the NoC returning exactly one response
+  per read request.
+
 All NIs share the same mesh packet format, source-based response routing, and
 single-outstanding-transaction discipline; they differ only in the local bus
 protocol they speak and the payload field encoding. A given mesh instance
