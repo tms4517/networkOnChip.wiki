@@ -152,7 +152,7 @@ local subordinate/slave as manager on behalf of a remote initiator):
 |----------|--------------|-----------|---------------|
 | APB | `niApbInitiator` | `niApbTarget` | `APB_PAYLOAD_WIDTH = 69` |
 | AXI4-Lite | `niAxiLiteInitiator` | `niAxiLiteTarget` | `AXI_LITE_PAYLOAD_WIDTH = 71` |
-| AHB-Lite | `niAhbInitiator` | `niAhbTarget` | `71` (defined locally) |
+| AHB-Lite | `niAhbInitiator` | `niAhbTarget` | `AHB_PAYLOAD_WIDTH = 71` |
 
 #### Supported protocol variants
 
@@ -417,8 +417,8 @@ The AHB-Lite payload is `71` bits, encoded (MSB-first) as:
 
 `HDATA` carries `HWDATA` on a write request and `HRDATA` on a read response;
 `HRESP` is zero on a request and carries the AHB-Lite response (`0 = OKAY`,
-`1 = ERROR`) on a response. The width is defined locally in the AHB modules
-(`pa_noc.sv` is not modified).
+`1 = ERROR`) on a response. The width and field offsets are defined in
+`pa_noc` as `AHB_PAYLOAD_WIDTH` and the `AHB_*_LSB` constants.
 
 #### How it works (FSM)
 
