@@ -157,4 +157,37 @@ and the router needs an added **VC allocation** step plus a multiplexer to decid
 which VC drives the physical link each cycle. Virtual channels therefore trade
 area and control complexity for throughput and deadlock freedom.
 
+### Control and status registers (CSRs)
+
+The terms above (flits, wormhole, virtual channels) all belong to the NoC's
+**transport layer** — how data physically moves through the mesh. A CSR belongs
+to a different, orthogonal layer: the **management layer**, the software-visible
+surface used to *configure and observe* the NoC rather than to carry traffic.
+
+A CSR is a small memory-mapped **control/status register** exposed by the NoC
+(typically per router, through a bus interface such as AXI). A CPU reads and
+writes these registers to interact with the NoC as a **programmable
+peripheral**. Typical uses include:
+
+- **Identity / configuration** — read-only registers reporting a router's
+  coordinates, the hardware version, or fixed build parameters, so a generic
+  driver can discover which node it is talking to.
+- **Interrupt control** — registers that select *when* the NoC should raise an
+  interrupt to the local CPU (e.g. when a packet arrives, when a buffer crosses
+  an occupancy threshold), mask which sources matter, report which source fired,
+  and acknowledge the interrupt. This lets software be *notified* of packet
+  arrival instead of polling.
+- **Status / flow-control visibility** — read-only registers reporting things
+  like "write buffer full" or the size/occupancy of each per-VC receive buffer,
+  so software knows whether it can inject another packet or how much data is
+  waiting to be read.
+
+A NoC needs CSRs only when **software is in the loop** — when cores explicitly
+push and pull packets and want interrupt-driven, runtime-configurable behaviour.
+A NoC that acts as a purely *transparent* interconnect (where an ordinary bus
+transaction is silently translated into a packet and back) has nothing for a
+management layer to configure or observe, and therefore needs no CSRs. CSRs thus
+trade extra area and complexity for runtime programmability and software
+visibility.
+
 
