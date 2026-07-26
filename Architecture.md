@@ -558,6 +558,45 @@ The concurrency/isolation guarantees described for the AXI-Lite NIs (serialized
 at the target, arbitrated in the mesh, source-routed responses, one outstanding
 transaction per initiator) apply identically to the AHB-Lite NIs.
 
+## Design Notes
+
+### No control/status registers (CSRs)
+
+It is worth being explicit about what this NoC deliberately leaves out, since
+other NoCs (e.g. [RaveNoC](https://github.com/aignacio/ravenoc)) expose a bank
+of memory-mapped **control/status registers** per router. This design has **no
+CSRs**. The reason is a difference in how the NoC is presented to the rest of
+the system — it is useful to separate two layers:
+
+- **Transport layer** — how data physically moves through the mesh (packets,
+  XY routing, arbitration, FIFO flow control). Both this NoC and CSR-based NoCs
+  have one.
+- **Management layer** — a software-visible surface for *configuring and
+  observing* the NoC (identity, interrupt policy, buffer/occupancy status).
+  CSRs live here.
+
+A NoC needs a management layer only when software is *in the loop* — i.e. when
+the NoC is presented as a **programmable peripheral** that a CPU explicitly
+drives. RaveNoC works this way: each router's NI is itself an AXI4 slave, and
+software sends a packet by writing flits to a buffer address and receives one by
+reading another. That model requires registers for everything that is not packet
+data: router identity (version, X/Y coordinates), **interrupt control** (when to
+raise an IRQ on packet arrival, masking, acknowledge), and **status** (write
+buffer full, per-VC packet size to read). Multi-flit packets and virtual
+channels make that per-VC status genuinely necessary.
+
+This NoC is instead a **transparent interconnect**. Its NIs (`niApbInitiator`,
+`niApbTarget`, and the AXI-Lite / AHB-Lite variants) translate an ordinary bus
+transaction directly into a packet and back, so a local APB/AXI-Lite/AHB-Lite
+manager simply sees a remote subordinate at a mapped address. There is no
+software configuration step, no interrupt-driven packet delivery, and — with
+single-beat packets and no virtual channels — no per-VC occupancy to report.
+With nothing for a management layer to configure or observe, CSRs would add cost
+without purpose, so they are intentionally omitted. The trade-off is that this
+NoC cannot be *reprogrammed* at runtime (routing, addressing and topology are
+fixed by parameters at elaboration time); a CSR-based NoC accepts extra area and
+complexity in exchange for that runtime flexibility.
+
 ## Sharing a router port: multiple NIs per router
 
 The mesh exposes exactly **one NI port per router**. To attach more than one bus
