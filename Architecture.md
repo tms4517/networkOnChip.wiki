@@ -87,6 +87,16 @@ Each router implements deterministic **XY routing**:
 
 This simple address-based routing eliminates the need for routing tables.
 
+**Deadlock freedom without virtual channels.** This NoC has no
+[virtual channels](Preliminary#virtual-channels) — each link/FIFO carries whole
+packets one at a time, so a stalled packet does hold its buffer and head-of-line
+blocking is possible. Deadlock freedom instead comes from the deterministic XY
+scheme itself: by always routing in the X dimension before the Y dimension it
+forbids the turn patterns that would create a cyclic dependency between routers,
+which is provably deadlock-free on a mesh. Virtual channels would be the tool to
+reach for only if the routing were made adaptive, or to reduce head-of-line
+blocking for higher throughput.
+
 ## Router
 
 ![mesh](docs/router_arch.svg)
