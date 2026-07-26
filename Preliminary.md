@@ -109,4 +109,52 @@ That reserved chain of ports is also why wormhole routing can **deadlock** (two
 packets each holding a port the other needs), which is one of the problems
 **virtual channels** are introduced to solve.
 
+### Virtual channels
+
+Virtual channels (VCs) address a weakness of the wormhole scheme described
+above. In basic wormhole routing each physical link has a **single** buffer, and
+when a packet's head flit reserves an output port that port stays locked to that
+one packet until its tail passes. If the packet then stalls somewhere
+downstream, it keeps holding the buffer — and any other packet queued behind it
+is stuck too, even if *its* desired output port is completely free.
+
+This is called **head-of-line (HOL) blocking**: the packet at the front of the
+queue blocks everyone behind it, so one stalled packet can throttle a whole
+link.
+
+```
+Buffer:  [ Packet B (wants EAST, EAST free) ][ Packet A (blocked, wants NORTH) ]
+         → B cannot pass even though its path is open
+```
+
+A virtual channel splits that single physical link into several **independent
+logical lanes** that share the same wires but each have their **own separate
+flit buffer and reservation state**. The wires are time-multiplexed cycle by
+cycle, but the buffers are distinct:
+
+```
+                 ┌── VC0 buffer ──┐
+Physical link ───┤── VC1 buffer ──┤──►  (one set of wires, multiplexed)
+                 └── VC2 buffer ──┘
+```
+
+Now if Packet A stalls in VC0, Packet B can sit in VC1 and keep moving across the
+*same* physical link, because VC1's buffer and reservation are entirely
+separate. This is why each flit carries a **virtual channel ID** (see the flit
+table above): routers allocate a **(port, VC)** pair per packet rather than just
+a port.
+
+Virtual channels buy two things:
+
+- **Higher throughput** — a stalled packet only blocks its own VC, not the whole
+  link, mitigating head-of-line blocking.
+- **Deadlock avoidance** — by restricting which VC a packet may use as it
+  progresses (e.g. an "escape" VC, or dimension-ordered VC assignment), at least
+  one lane is kept free of cyclic dependencies, so the network can always drain.
+
+The cost is extra buffering and control: each VC needs its own buffer and state,
+and the router needs an added **VC allocation** step plus a multiplexer to decide
+which VC drives the physical link each cycle. Virtual channels therefore trade
+area and control complexity for throughput and deadlock freedom.
+
 
