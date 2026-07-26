@@ -28,6 +28,27 @@ The following derived (localparam) widths define the packet layout:
   per NI ID field (0 when a router hosts a single NI, so there is no overhead).
 - `PACKET_WIDTH = PAYLOAD_WIDTH + (2 * NI_ID_WIDTH) + (COORD_WIDTH * 4)`.
 
+### Switching granularity: whole packets, no flits
+
+In the general NoC terminology (see [Preliminary](Preliminary#terminology)) a
+packet is often split into smaller **flits** (flow control units) that are
+buffered and forwarded one at a time. **This NoC does not use flits.** Each
+packet is transmitted as a single, indivisible unit:
+
+- The entire packet (source/destination coordinates, optional NI IDs, and the
+  full payload) is carried in parallel on one `PACKET_WIDTH`-bit bus.
+- It moves between routers with a **single valid/ready handshake per packet** —
+  there is no head/body/tail sequencing, no per-flit flow control, and no
+  virtual channels.
+- In flit terminology this is equivalent to a **single-flit packet**, where one
+  flit (and one phit) *is* the whole packet.
+
+As a result the switching scheme is **store-and-forward at packet granularity**:
+each router buffers a complete packet in an input FIFO before arbitrating and
+forwarding it, and a packet occupies exactly one FIFO slot per hop. This keeps
+the router logic simple at the cost of the larger per-hop buffering and latency
+that flit-based wormhole routing would avoid.
+
 ### APB Payload
 
 The payload carries a single APB access phase:
