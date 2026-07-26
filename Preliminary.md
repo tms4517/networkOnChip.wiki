@@ -10,7 +10,7 @@ of NOCs.
 4. [Lec 96 - NoC - switching and flow control ](https://youtu.be/Qq6C0DkklgU?si=7plMJajoXen2zAl9)
 
 **Papers:**
-1. W. J. Dally and B. Towles, "Route packets, not wires: on-chip interconnection networks," Proceedings of the 38th Design Automation Conference (IEEE Cat. No.01CH37232), Las Vegas, NV, USA, 2001, pp. 684-689. 
+1. W. J. Dally and B. Towles, "Route packets, not wires: on-chip interconnection networks," Proceedings of the 38th Design Automation Conference (IEEE Cat. No.01CH37232), Las Vegas, NV, USA, 2001, pp. 684-689.
 [Route Packets, Not Wires_ On-Chip Interconnection Networks.pdf](https://github.com/user-attachments/files/26646840/Route.Packets.Not.Wires_.On-Chip.Interconnection.Networks.pdf)
 
 2. Network-On-Chip Design by Haseeb Bokhari and Sri Parameswaran.
@@ -58,13 +58,6 @@ A packet is composed of an ordered sequence of flits:
 A very short packet may collapse into a single flit that is simultaneously head
 and tail.
 
-Flits are what make **wormhole routing** possible: only the head flit carries
-the route, and the body/tail flits follow it "worm-like" through the network.
-This lets a packet span several routers at once and dramatically reduces
-buffering compared to store-and-forward switching, which must buffer an entire
-packet at every hop. Flits are also the unit tagged and interleaved across
-**virtual channels** to avoid head-of-line blocking and deadlock.
-
 A flit is usually a fixed width (e.g. 32, 64, or 128 bits) plus a few sideband
 signals:
 
@@ -75,5 +68,45 @@ signals:
 | Route / destination| (Head flit) where the packet is going          |
 | Payload            | Data bits                                       |
 | Valid / ready      | Handshake for flow control                     |
+
+Flits are what make **wormhole routing** possible: only the head flit carries
+the route, and the body/tail flits follow it "worm-like" through the network.
+This lets a packet span several routers at once and dramatically reduces
+buffering compared to store-and-forward switching, which must buffer an entire
+packet at every hop. Flits are also the unit tagged and interleaved across
+**virtual channels** to avoid head-of-line blocking and deadlock.
+
+#### How the body and tail flits are routed (path reservation)
+
+If only the head flit carries routing information, how does a router forward the
+body and tail flits that follow it? The answer is that **each router remembers
+the route the head flit took and reuses it until the tail passes.**
+
+- **Head flit:** the router performs the routing decision and picks an output
+  port — then *locks it in*, recording "for this input, all following flits go
+  out this port." Think of the head flit as carving a tunnel and leaving the
+  switch thrown behind it.
+- **Body flits:** carry no routing information at all. The router doesn't
+  re-decode anything; it just looks up the port it reserved for this packet and
+  forwards them there.
+- **Tail flit:** follows the same reserved port, and as it passes it *releases*
+  the reservation, freeing the port for a different packet.
+
+| Flit | What the router does                                   |
+| ---- | ------------------------------------------------------ |
+| Head | Route decode → **allocate** output port to this packet |
+| Body | Use the allocated port (no decode)                     |
+| Tail | Use the allocated port, then **deallocate** it         |
+
+Because every router independently holds its own reservation, the head flit can
+be several hops ahead — already in router C with C's port locked — while the
+tail is still back in router A with A's port still locked. Router A forwards the
+tail correctly not because the tail contains an address, but because A still
+*remembers* the head's decision. The chain of reservations A→B→C is the "worm's"
+body, and it collapses hop-by-hop as the tail sweeps through releasing locks.
+
+That reserved chain of ports is also why wormhole routing can **deadlock** (two
+packets each holding a port the other needs), which is one of the problems
+**virtual channels** are introduced to solve.
 
 

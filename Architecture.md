@@ -28,27 +28,6 @@ The following derived (localparam) widths define the packet layout:
   per NI ID field (0 when a router hosts a single NI, so there is no overhead).
 - `PACKET_WIDTH = PAYLOAD_WIDTH + (2 * NI_ID_WIDTH) + (COORD_WIDTH * 4)`.
 
-### Switching granularity: whole packets, no flits
-
-In the general NoC terminology (see [Preliminary](Preliminary#terminology)) a
-packet is often split into smaller **flits** (flow control units) that are
-buffered and forwarded one at a time. **This NoC does not use flits.** Each
-packet is transmitted as a single, indivisible unit:
-
-- The entire packet (source/destination coordinates, optional NI IDs, and the
-  full payload) is carried in parallel on one `PACKET_WIDTH`-bit bus.
-- It moves between routers with a **single valid/ready handshake per packet** —
-  there is no head/body/tail sequencing, no per-flit flow control, and no
-  virtual channels.
-- In flit terminology this is equivalent to a **single-flit packet**, where one
-  flit (and one phit) *is* the whole packet.
-
-As a result the switching scheme is **store-and-forward at packet granularity**:
-each router buffers a complete packet in an input FIFO before arbitrating and
-forwarding it, and a packet occupies exactly one FIFO slot per hop. This keeps
-the router logic simple at the cost of the larger per-hop buffering and latency
-that flit-based wormhole routing would avoid.
-
 ### APB Payload
 
 The payload carries a single APB access phase:
@@ -160,6 +139,68 @@ main stages:
 - **Arbiter advance condition:** the arbiter advances only after a real output
    transfer occurs, i.e. when any `o_<out>Valid && i_<out>Ready` is true. This
    prevents dropping packets when downstream is stalled.
+
+## Switching and Flow Control
+
+### Switching granularity: whole packets, no flits
+
+In the general NoC terminology (see [Preliminary](Preliminary#terminology)) a
+packet is often split into smaller **flits** (flow control units) that are
+buffered and forwarded one at a time. **This NoC does not use flits.** Each
+packet is transmitted as a single, indivisible unit:
+
+- The entire packet (source/destination coordinates, optional NI IDs, and the
+  full payload) is carried in parallel on one `PACKET_WIDTH`-bit bus.
+- It moves between routers with a **single valid/ready handshake per packet** —
+  there is no head/body/tail sequencing, no per-flit flow control, and no
+  virtual channels.
+- In flit terminology this is equivalent to a **single-flit packet**, where one
+  flit (and one phit) *is* the whole packet.
+
+As a result the switching scheme is **store-and-forward at packet granularity**:
+each router buffers a complete packet in an input FIFO (the `synchronousFifo`
+instances described in the [Router](#router) section) before arbitrating and
+forwarding it, and a packet occupies exactly one FIFO slot per hop. This keeps
+the router logic simple at the cost of the larger per-hop buffering and latency
+that flit-based wormhole routing would avoid.
+
+### Trade-off: buffer size vs. flit-based flow control
+
+Each `synchronousFifo` is `PACKET_WIDTH` bits wide and `2^FIFO_ADDRESS_WIDTH`
+entries deep, so its storage is `depth × PACKET_WIDTH` bits. Splitting packets
+into flits and using wormhole flow control would, in general, shrink this in two
+ways: each FIFO entry would only need to hold one narrow **flit** (≈ link width)
+instead of a full packet, and a router would no longer have to buffer an entire
+packet before forwarding it.
+
+The second point is the key one. In this design's **store-and-forward** scheme a
+router must receive a complete packet into its FIFO before it can forward it, so
+each buffer has to be at least one whole packet deep. With **wormhole** flow
+control the router forwards the head flit as soon as it arrives and the
+remaining flits just stream through, so a packet is spread across several routers
+at once and no router ever stores it in full. The buffer then only needs to be
+deep enough to absorb the flits still "in flight" while backpressure propagates
+back upstream — i.e. the **round-trip credit latency**, typically just a few
+flits regardless of how long the packet is:
+
+$$\text{buffer depth} \geq \text{round-trip credit latency (in flits)}$$
+
+In other words, wormhole decouples buffer size from packet size — it depends on
+link timing, not on how big the packet is.
+
+For **this** design the win would be small, because the packets are already
+tiny: a default packet is 77 bits, of which 69 are payload for a single-beat,
+32-bit access. There is no multi-beat/burst data to stream, so a packet spans
+only a couple of flits and must still be absorbed in full. The modest width
+reduction would be traded against added control (head/body/tail markers,
+per-flit valid, reassembly, and typically virtual channels) and higher
+per-packet **serialization latency** (a packet now takes several cycles to cross
+each link).
+
+Flit-based flow control would clearly pay off only once packets grow large
+relative to the link — for example if the NoC were extended to carry AXI bursts
+or wider multi-beat payloads — where buffering a whole packet at every hop
+becomes expensive.
 
 ## Network Interface (NI)
 
