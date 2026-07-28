@@ -39,6 +39,39 @@ smallest unit:
 Message  ⊇  Packet  ⊇  Flit  ⊇  Phit
 ```
 
+### Routing algorithms
+
+The **routing algorithm** decides, for each packet, the sequence of output
+ports (hops) that carries it from source to destination. The choice affects
+hardware complexity, which topologies are supported, and whether the network is
+deadlock-free. Algorithms are broadly either **deterministic** (a given
+source/destination pair always takes the same route) or **adaptive/dynamic**
+(the route can change at runtime based on congestion or faults). Adaptive
+routing can perform better under load but is more complex and can reintroduce
+deadlock, so many NoCs stay deterministic. Three common deterministic schemes:
+
+- **Dimension-ordered routing (DOR)** — the general name for **XY** (or YX)
+  routing. A packet is routed fully in one dimension (e.g. X) before the other
+  (Y). Each router only needs its own coordinates and the destination
+  coordinates to pick a port. DOR is simple and **deadlock-free by construction**
+  on a 2D mesh, because always completing X before Y forbids the turn patterns
+  that would form a cyclic dependency. Its limitation is that it is tied to
+  regular mesh-like topologies.
+
+- **Source-based routing** — the *source* computes the whole route up front and
+  encodes it in the packet header as an ordered list of output ports. Each
+  router simply consumes (shifts off) the next port and forwards accordingly, so
+  routers need no routing logic or knowledge of the topology. This supports
+  **arbitrary topologies** and lets routes be optimised (e.g. to avoid
+  congestion), but the header grows with the network **diameter** (max hop
+  count), and the routes must be chosen carefully to remain deadlock-free.
+
+- **Table-based routing** — each router holds a **table** (or an address-range
+  decoder) mapping a destination to an output port. The routing decision is made
+  locally by table lookup. Like source routing it works for arbitrary
+  topologies and can be optimised, but the tables grow with the number of
+  destinations and must be populated correctly (and kept deadlock-free).
+
 ### Flit
 
 A **flit** (*flow control unit*) is the fundamental unit of flow control and
@@ -189,5 +222,28 @@ transaction is silently translated into a packet and back) has nothing for a
 management layer to configure or observe, and therefore needs no CSRs. CSRs thus
 trade extra area and complexity for runtime programmability and software
 visibility.
+
+### Flow control: valid/ready vs. credit-based
+
+**Flow control** governs *when* a sender may move a flit onto a link — i.e. how
+the network applies backpressure so that a buffer is never overrun. Two common
+schemes:
+
+- **Valid/ready handshaking** — the sender asserts `valid` when it has data and
+  the receiver asserts `ready` when it has space; a transfer happens only on the
+  cycle both are high. It is simple and needs no bookkeeping, but because the
+  sender must *see* `ready` before sending, the round-trip signalling can limit
+  throughput across a long or pipelined link (the sender may stall waiting for
+  `ready` to propagate back).
+
+- **Credit-based flow control** — the sender keeps a **credit count** of the
+  free buffer slots at the receiver. It may send a flit whenever it holds a
+  credit, decrementing the count; as the receiver drains its buffer it returns
+  **credits** upstream, incrementing the count again. Because the sender knows in
+  advance how much space exists, it can keep a pipelined link **fully utilised**
+  without waiting for a per-flit acknowledgement — at the cost of extra credit
+  counters and return wires. This is why buffers are often sized to cover the
+  **round-trip credit latency**: enough slots to keep sending while credits make
+  the round trip back.
 
 
