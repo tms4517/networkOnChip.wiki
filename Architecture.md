@@ -199,13 +199,14 @@ In other words, wormhole decouples buffer size from packet size — it depends o
 link timing, not on how big the packet is.
 
 For **this** design the win would be small, because the packets are already
-tiny: a default packet is 77 bits, of which 69 are payload for a single-beat,
-32-bit access. There is no multi-beat/burst data to stream, so a packet spans
-only a couple of flits and must still be absorbed in full. The modest width
-reduction would be traded against added control (head/body/tail markers,
-per-flit valid, reassembly, and typically virtual channels) and higher
-per-packet **serialization latency** (a packet now takes several cycles to cross
-each link).
+tiny: a packet is one payload (69 bits for APB, 71 for AXI-Lite/AHB-Lite) plus a
+few bits of routing/NI-ID overhead — 77 bits in the default APB 4x4 case — and
+always carries just a single-beat, 32-bit access. There is no multi-beat/burst
+data to stream, so a packet spans only a couple of flits and must still be
+absorbed in full. The modest width reduction would be traded against added
+control (head/body/tail markers, per-flit valid, reassembly, and typically
+virtual channels) and higher per-packet **serialization latency** (a packet now
+takes several cycles to cross each link).
 
 Flit-based flow control would clearly pay off only once packets grow large
 relative to the link — for example if the NoC were extended to carry AXI bursts
