@@ -4,23 +4,23 @@
 
 - **[pa_noc.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/pa_noc.sv):** Package containing shared NoC parameters, type definitions, and packet-field constants used across the RTL.
 
-- **[noc.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/noc.sv):** Top-level NoC wrapper that instantiates and configures the mesh fabric and external interfaces.
+- **[noc.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/noc.sv):** Top-level NoC wrapper that instantiates and configures the mesh fabric and external interfaces.
 
-- **[mesh.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/mesh.sv):** Builds the 2D router array and wires router-to-router links (North/South/East/West).
+- **[mesh.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/mesh.sv):** Builds the 2D router array and wires router-to-router links (North/South/East/West).
 
-- **[router.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/router.sv):** Per-node router datapath with 5 ingress channels (NI + 4 neighbors), 5 egress channels, deterministic XY routing decode, and handshake-based forwarding.
+- **[router.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/router.sv):** Per-node router datapath with 5 ingress channels (NI + 4 neighbors), 5 egress channels, deterministic XY routing decode, and handshake-based forwarding.
 
-- **[arbiter.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/arbiter.sv):** Selects one non-empty input FIFO per cycle, multiplexes its packet, and generates FIFO pop enables only after downstream acceptance.
+- **[arbiter.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/arbiter.sv):** Selects one non-empty input FIFO per cycle, multiplexes its packet, and generates FIFO pop enables only after downstream acceptance.
 
-- **[roundRobinArbiter.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/roundRobinArbiter.sv):** Fair grant generator used by `arbiter.sv`; rotates priority after acknowledged transfers and holds grant stable until acknowledged.
+- **[roundRobinArbiter.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/roundRobinArbiter.sv):** Fair grant generator used by `arbiter.sv`; rotates priority after acknowledged transfers and holds grant stable until acknowledged.
 
-- **[synchronousFifo.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/synchronousFifo.sv):** Parameterized single-clock FIFO used at router inputs for buffering and backpressure, with pointer-based full/empty detection.
+- **[synchronousFifo.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/synchronousFifo.sv):** Parameterized single-clock FIFO used at router inputs for buffering and backpressure, with pointer-based full/empty detection.
 
-- **[niApbInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/niApbInitiator.sv):** APB-master-side network interface. Accepts APB transactions, performs address-map lookup to determine destination coordinates, packs the APB fields into a NoC packet with embedded source coordinates (`SRC_ROW`/`SRC_COL`), and drives the packet into the mesh. For reads, it waits for a response packet carrying PRDATA.
+- **[niApbInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niApbInitiator.sv):** APB-master-side network interface. Accepts APB transactions, performs address-map lookup to determine destination coordinates, packs the APB fields into a NoC packet with embedded source coordinates (`SRC_ROW`/`SRC_COL`), and drives the packet into the mesh. For reads, it waits for a response packet carrying PRDATA.
 
-- **[niApbTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/niApbTarget.sv):** APB-slave-side network interface. Receives request packets from the mesh, extracts source coordinates and APB fields, drives APB transactions to the local slave, and for reads assembles a response packet routed back to the original initiator using the extracted source coordinates. Parameterized with `MY_ROW`/`MY_COL` to identify its own position for the response packet's source field.
+- **[niApbTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niApbTarget.sv):** APB-slave-side network interface. Receives request packets from the mesh, extracts source coordinates and APB fields, drives APB transactions to the local slave, and for reads assembles a response packet routed back to the original initiator using the extracted source coordinates. Parameterized with `MY_ROW`/`MY_COL` to identify its own position for the response packet's source field.
 
-- **[niRouterPort.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/niRouterPort.sv):** Shared-port multiplexer that lets up to `MAX_NI_PER_ROUTER` local network interfaces (any mix of initiators/targets) share a router's single NI port. Ingress (NI→router) uses a round-robin arbiter; egress (router→NI) demultiplexes each incoming packet to one local NI by its destination `NI_ID` field. Degenerates to a transparent pass-through when `MAX_NI_PER_ROUTER == 1`.
+- **[niRouterPort.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niRouterPort.sv):** Shared-port multiplexer that lets up to `MAX_NI_PER_ROUTER` local network interfaces (any mix of initiators/targets) share a router's single NI port. Ingress (NI→router) uses a round-robin arbiter; egress (router→NI) demultiplexes each incoming packet to one local NI by its destination `NI_ID` field. Degenerates to a transparent pass-through when `MAX_NI_PER_ROUTER == 1`.
 
 ## Mesh
 
