@@ -1062,3 +1062,80 @@ Manager 1 (NI-ID 1):
 - NI-ID routing in both request and response paths.
 - Concurrent AXI-Lite traffic with write coherency and default-value reads, no cross-talk.
 - Continuous protocol checking via the bound `axil_checker` (verilaxi) assertion module.
+
+---
+
+## Cross-Protocol Bridge Integration
+
+These three full-system tests exercise the
+[target-side protocol-conversion layer](Architecture#mixed-protocols-target-side-protocol-conversion):
+an **AXI4-Lite CPU**, an **AHB-Lite DMA** and an **APB IO** block all access a
+**single peripheral** through the mesh, with the peripheral node decoding each
+packet's protocol opcode and converting to its local bus via the appropriate
+target NI + bridge. The three tests differ only in the peripheral's protocol
+(and therefore which target wrapper and bridges are exercised):
+
+| Test | Peripheral | Target wrapper | Bridged initiators | Native (no bridge) |
+|------|-----------|----------------|--------------------|--------------------|
+| `nocBridgeIntegration1` | APB | `apbTargetBridge` | AXI-Lite, AHB-Lite | APB |
+| `nocBridgeIntegration2` | AHB-Lite | `ahbTargetBridge` | AXI-Lite, APB | AHB-Lite |
+| `nocBridgeIntegration3` | AXI4-Lite | `axiTargetBridge` | AHB-Lite, APB | AXI4-Lite |
+
+**Shared setup (all three tests):**
+
+Node placement (default 4×4 grid, one NI per router):
+
+| Node | Router | Protocol | Role |
+|------|--------|----------|------|
+| CPU | (0,0) | AXI4-Lite | master (driven by C++) |
+| DMA | (3,3) | AHB-Lite | master (driven by C++) |
+| IO | (3,0) | APB | master (driven by C++) |
+| Peripheral | (0,3) | test-specific | target wrapper + slave |
+
+All three initiators share a single-entry address map
+(`0x0000_0000 – 0x0FFF_FFFF → peripheral (0,3)`) and the fabric payload is
+widened to `FAB_PAYLOAD = 96` bits, so the native AXI/AHB payloads (71 bits)
+and APB payload (69 bits) are all zero-padded up to a common width — deliberately
+larger than any native payload to exercise the
+[padding path](Architecture#future-proof-payload-padding). The fabric packet
+carries an additional `PROTOCOL_WIDTH`-bit opcode above the payload.
+
+The peripheral is a zero-wait-state 4-register slave (select = `addr[3:2]`) with
+distinct reset values so responses can be attributed to the right register:
+
+| Register | Reset value |
+|----------|-------------|
+| 0 | `0xC000_0000` |
+| 1 | `0xC111_1111` |
+| 2 | `0xC222_2222` |
+| 3 | `0xC333_3333` |
+
+**Stimulus (identical 12-check sequence in each test):**
+
+Each of the three masters drives the peripheral, and every master reads back
+values written by the others to prove cross-protocol sharing of one endpoint:
+
+| # | Initiator | Type | Address | Data | Expected |
+|---|-----------|------|---------|------|----------|
+| 0 | CPU (AXI) | Read | `0x0` | — | `0xC000_0000` (reg0 baseline) |
+| 1 | CPU (AXI) | Write | `0x4` | `0xAAAA_1111` | reg1 |
+| 2 | CPU (AXI) | Read | `0x4` | — | `0xAAAA_1111` |
+| 3 | DMA (AHB) | Read | `0x8` | — | `0xC222_2222` (reg2 baseline) |
+| 4 | DMA (AHB) | Write | `0xC` | `0xBBBB_3333` | reg3 |
+| 5 | DMA (AHB) | Read | `0xC` | — | `0xBBBB_3333` |
+| 6 | DMA (AHB) | Read | `0x4` | — | `0xAAAA_1111` (CPU-written) |
+| 7 | CPU (AXI) | Read | `0xC` | — | `0xBBBB_3333` (DMA-written) |
+| 8 | IO (APB) | Read | `0x4` | — | `0xAAAA_1111` (CPU-written) |
+| 9 | IO (APB) | Write | `0x8` | `0xDDDD_2222` | reg2 |
+| 10 | IO (APB) | Read | `0x8` | — | `0xDDDD_2222` |
+| 11 | CPU (AXI) | Read | `0x8` | — | `0xDDDD_2222` (IO-written) |
+
+Each test passes only when all **12** checks succeed.
+
+**What they cover:**
+- Opcode tagging at the initiator node and opcode decode/demux at the target wrapper.
+- All six protocol bridges plus the three "native, no-bridge" direct paths across the three tests (the full 3×3 initiator × peripheral matrix).
+- Payload padding: native 69/71-bit payloads carried over a 96-bit fabric payload.
+- Cross-protocol sharing of a single endpoint — each master correctly reads data written by the other two protocols.
+- Write/read data consistency and baseline (reset-value) reads through the conversion chain.
+- Single-outstanding serialisation at the target wrapper (one transaction driven onto the peripheral bus at a time) with responses re-tagged and routed back to the originating initiator.

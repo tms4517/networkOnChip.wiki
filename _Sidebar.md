@@ -8,6 +8,7 @@
    - [Router](https://github.com/tms4517/networkOnChip/wiki/Architecture#router)
    - [Network Interface (NI)](https://github.com/tms4517/networkOnChip/wiki/Architecture#network-interface-ni)
    - [Sharing a router port: multiple NIs per router](https://github.com/tms4517/networkOnChip/wiki/Architecture#sharing-a-router-port-multiple-nis-per-router)
+   - [Mixed protocols: target-side protocol conversion](https://github.com/tms4517/networkOnChip/wiki/Architecture#mixed-protocols-target-side-protocol-conversion)
 3. [RTL](https://github.com/tms4517/networkOnChip/wiki/RTL)
    - [Module Hierarchy](https://github.com/tms4517/networkOnChip/wiki/RTL#module-hierarchy)
    - [Mesh](https://github.com/tms4517/networkOnChip/wiki/RTL#mesh)
@@ -28,3 +29,4 @@
    - [niAxiLiteTarget](https://github.com/tms4517/networkOnChip/wiki/Verification#niaxilitetarget)
    - [nocAxiIntegration1](https://github.com/tms4517/networkOnChip/wiki/Verification#nocaxiintegration1)
    - [nocAxiIntegration2](https://github.com/tms4517/networkOnChip/wiki/Verification#nocaxiintegration2)
+   - [Cross-Protocol Bridge Integration](https://github.com/tms4517/networkOnChip/wiki/Verification#cross-protocol-bridge-integration)

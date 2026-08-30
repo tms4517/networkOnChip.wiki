@@ -633,3 +633,117 @@ the source router and `dstNiId` within the destination router. Responses route
 back purely by the echoed `NI_ID`, so no address map is needed on the return
 path. When `MAX_NI_PER_ROUTER == 1` the module is a transparent pass-through
 with no arbitration or demux overhead.
+
+## Mixed protocols: target-side protocol conversion
+
+The base NI matrix requires an initiator and its target to speak the **same**
+bus protocol (an APB master reaches an APB slave, AXI reaches AXI, etc.). To let
+a manager of one protocol reach a subordinate of a **different** protocol —
+e.g. an AXI4-Lite CPU, an AHB-Lite DMA and an APB IO block all sharing a single
+APB peripheral — the design adds a thin **protocol-conversion layer at the
+target**, leaving the initiators, the fabric, and the base NIs untouched.
+
+The approach has three parts: initiators keep sending their **native** payload,
+each packet is tagged with a small **protocol opcode**, and the destination node
+decodes that opcode and converts to the peripheral's protocol with a
+**per-protocol target NI + bridge** chain.
+
+### Protocol opcode
+
+A 2-bit opcode identifies the initiator's protocol, defined in `pa_noc`:
+
+```systemverilog
+localparam int unsigned PROTOCOL_WIDTH = 2;
+typedef enum logic [PROTOCOL_WIDTH-1:0]
+{ PROTO_AXI_LITE = 2'd0
+, PROTO_AHB      = 2'd1
+, PROTO_APB      = 2'd2
+} ty_PROTOCOL;
+```
+
+The opcode is **prepended above the payload** (it occupies the top
+`PROTOCOL_WIDTH` bits of the packet). Because the routing fields — source and
+destination coordinates — stay in the LSBs, the router never sees the opcode and
+XY routing is completely unaffected: the opcode simply rides along as extra
+payload. Carrying it costs `PROTOCOL_WIDTH` extra bits, applied by widening the
+fabric `PAYLOAD_WIDTH` at the top level:
+
+$$\text{fabric PAYLOAD\_WIDTH} = \text{(padded native payload)} + \text{PROTOCOL\_WIDTH}$$
+
+At an initiator node the opcode is concatenated onto the native NI packet
+(`{PROTO_x, ni_niToRouter}`); at the target node it is stripped back off before
+the packet is handed to a base target NI, and re-attached on the response so the
+reply routes home in the same encoding.
+
+### Future-proof payload padding
+
+Native payloads differ in width (APB = 69 bits, AXI-Lite / AHB-Lite = 71 bits),
+and a mixed-protocol mesh must carry whichever is present on one common bus. To
+support this — and to leave headroom for a future wider protocol — every NI's
+`PAYLOAD_WIDTH` is now a **parameter** (defaulting to its native width) rather
+than a hard localparam. When it is overridden to a larger fabric width, the NI
+**zero-pads** its native fields into the LSBs and leaves the upper bits zero; the
+pack uses an explicit `PAYLOAD_WIDTH'({…})` cast so widening is lint-clean (no
+`WIDTHEXPAND`). A given mesh still carries exactly one payload width, chosen at
+elaboration — the padding just decouples that width from any single protocol's
+native size.
+
+### Target wrapper
+
+Each peripheral protocol has a **target wrapper** that presents the fabric NI
+port on one side and the local peripheral bus on the other:
+
+| Wrapper | Peripheral bus | Instantiates (per initiator protocol) |
+|---------|----------------|----------------------------------------|
+| `apbTargetBridge` | APB | `niAxiLiteTarget`+`axiLiteToApbBridge`, `niAhbTarget`+`ahbToApbBridge`, `niApbTarget` (direct) |
+| `ahbTargetBridge` | AHB-Lite | `niAxiLiteTarget`+`axiLiteToAhbBridge`, `niApbTarget`+`apbToAhbBridge`, `niAhbTarget` (direct) |
+| `axiTargetBridge` | AXI4-Lite | `niAhbTarget`+`ahbToAxiLiteBridge`, `niApbTarget`+`apbToAxiLiteBridge`, `niAxiLiteTarget` (direct) |
+
+Inside a wrapper:
+1. **Decode** the opcode from the top `PROTOCOL_WIDTH` bits of the incoming
+   fabric packet, and present the remaining low bits (the base NI packet) to all
+   three per-protocol target NIs.
+2. **Demux** the request to the target NI matching the opcode (the other two see
+   no valid request), which unpacks the native payload and drives its native bus.
+3. **Convert** that native bus to the peripheral's protocol through the matching
+   bridge — except the initiator whose protocol already equals the peripheral's,
+   which connects **directly** with no bridge.
+4. **Mux** the active source onto the single peripheral bus, and re-tag the
+   response packet with the active protocol's opcode so it routes back to the
+   originating initiator in its own encoding.
+
+The wrapper serves **one transaction at a time**: a `busy` flag latches the
+active protocol on accept, holds `o_routerToNiReady` low so no further packet is
+taken while busy, and clears when the active target NI returns to idle (after it
+has driven the peripheral bus and, for reads, emitted its response). Only the
+active target NI's response-ready is forwarded, so exactly one source drives the
+shared peripheral bus and response channel.
+
+### Protocol bridges
+
+Six single-beat, single-outstanding bridge modules do the actual bus-to-bus
+translation. Each presents a **subordinate** interface on the initiator-protocol
+side (driven by the corresponding base target NI acting as manager) and a
+**manager** interface on the peripheral side:
+
+| Bridge | From (subordinate) | To (manager) | Notable mapping |
+|--------|--------------------|--------------|-----------------|
+| `axiLiteToApbBridge` | AXI4-Lite | APB | `WSTRB`→`PSTRB`, `PSLVERR`→`BRESP`/`RRESP` |
+| `ahbToApbBridge` | AHB-Lite | APB | `HSIZE`→`PSTRB`, `PSLVERR`→`HRESP` |
+| `axiLiteToAhbBridge` | AXI4-Lite | AHB-Lite | `HRESP`→`BRESP`/`RRESP` |
+| `apbToAhbBridge` | APB | AHB-Lite | `HRESP`→`PSLVERR` |
+| `ahbToAxiLiteBridge` | AHB-Lite | AXI4-Lite | `HSIZE`→`WSTRB`, `BRESP`/`RRESP`→`HRESP` |
+| `apbToAxiLiteBridge` | APB | AXI4-Lite | `PSTRB`→`WSTRB`, `BRESP`/`RRESP`→`PSLVERR` |
+
+Each bridge is a small FSM that accepts one access, runs the destination
+protocol's phase sequence (e.g. APB `SETUP`→`ACCESS`, or the AXI
+`AW`/`W`/`B` and `AR`/`R` channels), and returns the response — stalling the
+subordinate side (e.g. AHB `HREADYOUT` low, or APB `PREADY` low) until the
+manager side completes. Sub-word sizing is reconstructed from whichever field
+the source protocol provides (`HSIZE`, `WSTRB`, or `PSTRB`), since each protocol
+encodes "which byte lanes are live" differently.
+
+Together the three wrappers and six bridges give the full **3×3 initiator ×
+peripheral** interoperability matrix (any of AXI-Lite / AHB-Lite / APB reaching
+any of AXI-Lite / AHB-Lite / APB), while the mesh, routing, and base NIs remain
+protocol-agnostic.
