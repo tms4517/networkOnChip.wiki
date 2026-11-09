@@ -747,3 +747,48 @@ Together the three wrappers and six bridges give the full **3×3 initiator ×
 peripheral** interoperability matrix (any of AXI-Lite / AHB-Lite / APB reaching
 any of AXI-Lite / AHB-Lite / APB), while the mesh, routing, and base NIs remain
 protocol-agnostic.
+
+## Multiple clock domains: asynchronous NI clocking
+
+By default the whole design shares one `i_clk`. To let initiators and targets
+run at frequencies unrelated to each other and to the fabric, the clock-domain
+crossing (CDC) is placed at the **NI boundary** while the mesh stays a single
+(fabric) clock domain. Each network interface is decoupled from its router port
+by a `cdcNiBridge`, so only the two packet streams on that leg cross clocks — the
+routers, arbiters, and base NIs are untouched.
+
+### `asyncFifo`
+
+A dual-clock FIFO in the style of Clifford Cummings' *"Simulation and Synthesis
+Techniques for Asynchronous FIFO Design"* (SNUG 2002). Data is written in the
+`i_writeClk` domain and read in the `i_readClk` domain; Gray-coded read/write pointers
+cross between the domains through two-flop synchronisers, and the extra pointer
+MSB disambiguates full from empty. The read side is **first-word-fall-through**:
+whenever `o_empty` is low, `o_readData` already holds the head entry, so the FIFO
+plugs straight into a ready/valid handshake (`i_readEn` advances the head only on
+an accepted transfer). Parameters are `DATA_W` and `ADDR_W` (depth `2**ADDR_W`).
+
+### `cdcNiBridge`
+
+One CDC bridge sits on a single NI leg and instantiates two `asyncFifo`s:
+
+- **ingress** (NI → fabric): written in the NI domain, read in the fabric domain.
+- **egress** (fabric → NI): written in the fabric domain, read in the NI domain.
+
+The ready/valid handshake maps directly onto the FIFO flags — `ready` is the
+negation of the destination-side `full`, `valid` is the negation of the
+source-side `empty` — so no extra control logic is needed. The bridge takes both
+clock/reset pairs (`i_niClk`/`i_niArst_n`, `i_fabClk`/`i_fabArst_n`) and exposes
+an NI-side ready/valid group and a fabric-side (`*Fab`) ready/valid group.
+
+### Multiple NIs per router
+
+When several NIs share one router through
+[`niRouterPort`](Architecture#sharing-a-router-port-multiple-nis-per-router), the
+arbiter and NI-ID demux inside `niRouterPort` are themselves fabric-clocked, so
+the CDC must sit **per NI, in front of `niRouterPort`** — one `cdcNiBridge` on
+each of its local-NI-side ports. Every NI sharing the router then keeps an
+independent frequency, while `niRouterPort` and the router remain entirely in the
+fabric clock domain. A single async FIFO placed between `niRouterPort` and the
+router would instead force all shared NIs onto one common clock, so it is avoided.
+

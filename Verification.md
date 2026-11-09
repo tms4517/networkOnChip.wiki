@@ -1139,3 +1139,47 @@ Each test passes only when all **12** checks succeed.
 - Cross-protocol sharing of a single endpoint — each master correctly reads data written by the other two protocols.
 - Write/read data consistency and baseline (reset-value) reads through the conversion chain.
 - Single-outstanding serialisation at the target wrapper (one transaction driven onto the peripheral bus at a time) with responses re-tagged and routed back to the originating initiator.
+
+## Clock-Domain-Crossing Tests
+
+These benches verify the asynchronous NI clocking layer
+([`asyncFifo` / `cdcNiBridge`](Architecture#multiple-clock-domains-asynchronous-ni-clocking)).
+Each runs its clocks at deliberately unequal, coprime half-periods so the domains
+drift through every phase relationship.
+
+### `asyncFifo` Unit Test (`tb_asyncFifo.cpp`)
+
+Streams 256 payloads through the dual-clock FIFO with the write clock faster than
+the read clock (half-periods 2 and 3), which exercises the full/empty backpressure
+on both sides. A software reference model checks every value read out matches the
+value written in, **in order**, with no loss or duplication. Passes when all
+256/256 items are checked with zero errors.
+
+### `cdcNiBridge` Unit Test (`tb_cdcNiBridge.cpp`)
+
+Wires the bridge's fabric side as a combinational loopback so each packet pushed
+into the NI ingress must return on the NI egress after crossing **both** clock
+boundaries. 256 packets are driven with the NI and fabric clocks at different
+frequencies (half-periods 3 and 2); the checker confirms in-order, unchanged
+return of every packet. Passes at 256/256.
+
+### Async Full-System Integration Test (`tb_nocAsyncIntegration1.cpp`)
+
+Reuses the two-initiator / two-target APB topology of
+[`nocApbIntegration1`](Verification#nocapbintegration1) but places each region in
+its own clock domain:
+
+| Domain | Clock | Contents |
+|--------|-------|----------|
+| Initiator | `i_initClk` (half-period 3) | both `niApbInitiator` masters |
+| Fabric | `i_clk` (half-period 2) | the `noc` mesh |
+| Target | `i_tgtClk` (half-period 5) | both `niApbTarget` slaves + peripherals |
+
+Every NI is wrapped in a `cdcNiBridge`, so all request/response traffic crosses
+two clock boundaries per direction. The two APB master FSMs run concurrently off
+the initiator clock and issue the same 12 read/write transactions as the
+synchronous bench (baseline reads, writes, read-backs, and cross-initiator
+sharing of both targets). Passes when all **12/12** transactions complete with
+correct data, demonstrating initiators and targets operating at frequencies
+unrelated to each other and to the fabric.
+
