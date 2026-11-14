@@ -33,3 +33,7 @@
    - [Cross-Protocol Bridge Integration](https://github.com/tms4517/networkOnChip/wiki/Verification#cross-protocol-bridge-integration)
    - [Clock-Domain-Crossing Tests](https://github.com/tms4517/networkOnChip/wiki/Verification#clock-domain-crossing-tests)
    - [Formal Verification: router](https://github.com/tms4517/networkOnChip/wiki/Verification#router)
+5. [Auto Configuration](https://github.com/tms4517/networkOnChip/wiki/Auto-Configuration)
+   - [Running the generator](https://github.com/tms4517/networkOnChip/wiki/Auto-Configuration#running-the-generator)
+   - [Writing a JSON configuration](https://github.com/tms4517/networkOnChip/wiki/Auto-Configuration#writing-a-json-configuration)
+   - [Example: singleProtocol.json](https://github.com/tms4517/networkOnChip/wiki/Auto-Configuration#example-singleprotocoljson)
