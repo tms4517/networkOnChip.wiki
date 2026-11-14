@@ -32,3 +32,4 @@
    - [nocAxiIntegration2](https://github.com/tms4517/networkOnChip/wiki/Verification#nocaxiintegration2)
    - [Cross-Protocol Bridge Integration](https://github.com/tms4517/networkOnChip/wiki/Verification#cross-protocol-bridge-integration)
    - [Clock-Domain-Crossing Tests](https://github.com/tms4517/networkOnChip/wiki/Verification#clock-domain-crossing-tests)
+   - [Formal Verification: router](https://github.com/tms4517/networkOnChip/wiki/Verification#router)

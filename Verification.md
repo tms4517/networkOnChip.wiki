@@ -1183,3 +1183,33 @@ sharing of both targets). Passes when all **12/12** transactions complete with
 correct data, demonstrating initiators and targets operating at frequencies
 unrelated to each other and to the fabric.
 
+## Formal Verification
+
+### router
+
+The `router` (with its `arbiter`, `roundRobinArbiter` and five
+`synchronousFifo`s) is proven with JasperGold FPV. Unlike the directed tests,
+the proof holds for **every** possible input sequence: all input packets,
+valids and downstream readys are left unconstrained.
+
+```bash
+setenv GRID '<your bsub/LSF prefix>'   # optional, empty runs locally
+make formalRouterTb
+```
+
+Logs (`jg.log`, property summary and coverage report) are written to
+`logs/formalRouterTb/`.
+
+| File | Purpose |
+|------|---------|
+| [routerTb.sv](https://github.com/tms4517/networkOnChip/blob/main/tb/formal/router/routerTb.sv) | Instantiates the DUT and checker; leaves every input free. |
+| [routerAssertions.sv](https://github.com/tms4517/networkOnChip/blob/main/tb/formal/router/routerAssertions.sv) | Reference models, assumptions, assertions and covers. |
+| [jg/jg.tcl](https://github.com/tms4517/networkOnChip/blob/main/tb/formal/router/jg/jg.tcl) | Analyze, prove and coverage script. |
+
+What is proven, in summary: valid/ready output behaviour, XY routing on every
+output, no packet loss/duplication/corruption (via a symbolic tracked packet),
+round-robin fairness and work-conserving forward progress.
+
+The full list of assumptions, assertions, covers and results is in the
+[router formal verification plan](https://github.com/tms4517/networkOnChip/blob/main/tb/formal/router/router_fv_plan.md).
+
