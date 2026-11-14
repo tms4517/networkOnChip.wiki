@@ -160,9 +160,8 @@ Rules and limitations:
 
 * Names must be unique across initiators and targets and must not start with
   `router`, `niToRouter` or `routerToNi`, nor be `noc`.
-* Any number of initiators and targets may share a router when all of them use
-  the **same** protocol. With **mixed** protocols, each router may host at most
-  one initiator or target (the target bridges do not support NI IDs).
+* Any number of initiators and targets may share a router, with the same or
+  mixed protocols; shared routers use `niRouterPort` and NI IDs.
 * Transfers are single-beat; AHB bursts and AXI bursts are not supported.
 
 Template:

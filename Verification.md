@@ -1138,6 +1138,30 @@ Each test passes only when all **12** checks succeed.
 - Payload padding: native 69/71-bit payloads carried over a 96-bit fabric payload.
 - Cross-protocol sharing of a single endpoint — each master correctly reads data written by the other two protocols.
 - Write/read data consistency and baseline (reset-value) reads through the conversion chain.
+
+### nocBridgeIntegration4: mixed protocols, two NIs per router
+
+Two initiators of different protocols share one router and two target wrappers
+of different peripheral protocols share another, each through `niRouterPort`
+(`MAX_NI_PER_ROUTER = 2`, fabric payload = native AXI width 71 + opcode).
+
+| Router | NI_ID 0 | NI_ID 1 |
+|--------|---------|---------|
+| (0,0) | CPU, AXI4-Lite initiator | DMA, AHB-Lite initiator |
+| (3,3) | `apbTargetBridge` + APB slave (`0x0000_0000`) | `ahbTargetBridge` + AHB slave (`0x1000_0000`) |
+
+The APB slave resets to `0xA000_0000`..`0xA333_3333` and the AHB slave to
+`0xB000_0000`..`0xB333_3333`. 19 checks:
+
+- CPU and DMA each read baselines, write and read back both peripherals, and
+  read values written by the other initiator (13 checks).
+- Three concurrent read pairs (CPU and DMA issue in the same cycle): to
+  different targets, to different targets crossed over, and to the same target
+  (6 checks).
+
+This covers the NI-ID fields through the bridge wrappers, `niRouterPort`
+ingress arbitration and egress demux on both routers, and response return to the
+correct initiator on a shared router.
 - Single-outstanding serialisation at the target wrapper (one transaction driven onto the peripheral bus at a time) with responses re-tagged and routed back to the originating initiator.
 
 ## Clock-Domain-Crossing Tests

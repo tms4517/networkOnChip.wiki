@@ -719,6 +719,11 @@ has driven the peripheral bus and, for reads, emitted its response). Only the
 active target NI's response-ready is forwarded, so exactly one source drives the
 shared peripheral bus and response channel.
 
+Each wrapper takes `MAX_NI_PER_ROUTER` and `NI_ID` and forwards them to its
+three target NIs, so its packet carries the NI-ID fields below the opcode and a
+wrapper can share a router with other NIs behind
+[`niRouterPort`](#sharing-a-router-port-multiple-nis-per-router).
+
 ### Protocol bridges
 
 Six single-beat, single-outstanding bridge modules do the actual bus-to-bus
