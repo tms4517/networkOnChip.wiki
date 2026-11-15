@@ -1237,3 +1237,6 @@ round-robin fairness and work-conserving forward progress.
 The full list of assumptions, assertions, covers and results is in the
 [router formal verification plan](https://github.com/tms4517/networkOnChip/blob/main/tb/formal/router/router_fv_plan.md).
 
+> [!NOTE]
+> For a formal verification environment using the open source tool SymbiYosys
+> instead of Jasper, checkout branch `useSbyInsteadOfJasper`.
