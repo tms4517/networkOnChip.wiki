@@ -36,7 +36,7 @@ nocGen: error: address overlap: sram [0x00000000-0x0000FFFF] and rom [0x00008000
 On success it prints a one line summary:
 
 ```
-nocGen: wrote nocSensor to /path/out (3x3 mesh, 2 initiator(s), 3 target(s), apb); run make lint|sim|synth there
+nocGen: wrote nocSoc to /path/out (2x2 mesh, 1 initiator(s), 3 target(s), mixed protocols); run make lint|sim|synth there
 ```
 
 ### Outputs
@@ -125,7 +125,7 @@ rejected):
 
 | Key | Type | Description |
 | --- | --- | --- |
-| `projectName` | string `[A-Za-z][A-Za-z0-9]*` | Top level is named `noc` + `projectName` with the first letter capitalised, e.g. `"Sensor"` -> `nocSensor`. |
+| `projectName` | string `[A-Za-z][A-Za-z0-9]*` | Top level is named `noc` + `projectName` with the first letter capitalised, e.g. `"Soc"` -> `nocSoc`. |
 | `gridWidth` | integer >= 2 | Mesh width. `2` gives a 2x2 mesh with 4 routers, `3` a 3x3 mesh with 9 routers. |
 | `fabricClock` | string (lowerCamelCase) | Clock domain the mesh runs on. It may be shared with initiators/targets or be a dedicated domain. |
 | `initiators` | non-empty list | Bus managers that issue requests into the NoC. |
@@ -189,42 +189,40 @@ Template:
 ## Example: singleProtocol.json
 
 [`autoConfiguration/examples/singleProtocol.json`](https://github.com/tms4517/networkOnChip/blob/main/autoConfiguration/examples/singleProtocol.json)
-describes an APB-only sensor subsystem with two processors, three peripherals
-and three clock domains:
+describes a small RISC-V style SoC (the configuration used by
+[example_networkOnChip_1](https://github.com/tms4517/example_networkOnChip_1)):
+one AXI4-Lite CPU, an AXI4-Lite RAM and two APB peripherals across three clock
+domains:
 
 ```json
 {
-  "projectName": "Sensor",
-  "gridWidth": 3,
+  "projectName": "Soc",
+  "gridWidth": 2,
   "fabricClock": "fabric",
   "initiators": [
-    {"name": "cpu", "protocol": "apb", "clock": "cpu", "router": 0},
-    {"name": "dsp", "protocol": "apb", "clock": "fabric", "router": 0}
+    {"name": "cpu", "protocol": "axiLite", "clock": "cpu", "router": 0}
   ],
   "targets": [
     {
-      "name": "sram",
-      "protocol": "apb",
+      "name": "ram",
+      "protocol": "axiLite",
       "clock": "fabric",
-      "router": 4,
-      "addressMap": [{"base": "0x0000_0000", "end": "0x0000_FFFF"}]
+      "router": 1,
+      "addressMap": [{"base": "0x0000_0000", "size": "0x4000"}]
     },
     {
       "name": "timer",
       "protocol": "apb",
-      "clock": "peripheral",
-      "router": 5,
-      "addressMap": [
-        {"base": "0x4000_0000", "size": "0x100"},
-        {"base": "0x4000_1000", "size": "0x100"}
-      ]
+      "clock": "periph",
+      "router": 2,
+      "addressMap": [{"base": "0x4000_0000", "size": "0x1000"}]
     },
     {
       "name": "gpio",
       "protocol": "apb",
-      "clock": "peripheral",
-      "router": 5,
-      "addressMap": [{"base": "0x4001_0000", "size": "0x1000"}]
+      "clock": "periph",
+      "router": 3,
+      "addressMap": [{"base": "0x4000_1000", "size": "0x1000"}]
     }
   ]
 }
@@ -233,107 +231,117 @@ and three clock domains:
 Generate, lint and simulate it:
 
 ```sh
-python3 autoConfiguration/nocGen.py autoConfiguration/examples/singleProtocol.json -o build/sensor
-cd build/sensor
+python3 autoConfiguration/nocGen.py autoConfiguration/examples/singleProtocol.json -o build/soc
+cd build/soc
 make lint
 make sim
 ```
 
 ### What the generator derives
 
-* **Top level**: `rtl/nocSensor.sv`, module `nocSensor`.
-* **Mesh**: `"gridWidth": 3` gives a 3x3 mesh. Routers 0, 4 and 5 are used,
-  i.e. (row, col) = (0, 0), (1, 1) and (1, 2); the other six routers are tied
-  off.
-* **Placement**: `cpu` and `dsp` share router 0, and `timer` and `gpio` share
-  router 5. Two NIs per router means `MAX_NI_PER_ROUTER = 2`, so an
-  `niRouterPort` is instantiated on each used router and every NI gets an NI ID
-  in order of appearance (initiators first):
+* **Top level**: `rtl/nocSoc.sv`, module `nocSoc`.
+* **Mesh**: `"gridWidth": 2` gives a 2x2 mesh and all four routers are used:
 
   ```
-  router 0 (0, 0): NI 0 cpu  (APB initiator, clock cpu)
-                   NI 1 dsp  (APB initiator, clock fabric)
-  router 4 (1, 1): NI 0 sram (APB target, clock fabric)
-  router 5 (1, 2): NI 0 timer (APB target, clock peripheral)
-                   NI 1 gpio  (APB target, clock peripheral)
+  router 0 (0, 0): cpu   (AXI4-Lite initiator, clock cpu)
+  router 1 (0, 1): ram   (AXI4-Lite target, clock fabric)
+  router 2 (1, 0): timer (APB target, clock periph)
+  router 3 (1, 1): gpio  (APB target, clock periph)
   ```
 
-* **Clock domains**: `fabric`, `cpu` and `peripheral`. `dsp` and `sram` run on
-  the fabric clock and need no crossing; `cpu`, `timer` and `gpio` each get a
+  Each router hosts a single NI, so `MAX_NI_PER_ROUTER = 1` and no
+  `niRouterPort` is needed.
+* **Clock domains**: `fabric`, `cpu` and `periph`. `ram` runs on the fabric
+  clock and needs no crossing; `cpu`, `timer` and `gpio` each get a
   `cdcNiBridge` (`u_cpuCdc`, `u_timerCdc`, `u_gpioCdc`).
-* **Protocols**: everything is APB, so native `niApbInitiator`/`niApbTarget`
-  NIs are used and no opcode or bridge is needed.
-* **Address map** (given to both initiators; `size` is converted to an
-  inclusive end):
+* **Protocols**: AXI4-Lite and APB are mixed, so the `cpu` request is tagged
+  with the `PROTO_AXI_LITE` opcode and every target is built from a target
+  bridge: `ram` uses `axiTargetBridge` (AXI4-Lite passed straight through),
+  `timer` and `gpio` use `apbTargetBridge` (AXI4-Lite converted to APB by
+  `axiLiteToApbBridge`).
+* **Address map** (`size` is converted to an inclusive end):
 
   ```
-  0x00000000 - 0x0000FFFF : sram
-  0x40000000 - 0x400000FF : timer
-  0x40001000 - 0x400010FF : timer
-  0x40010000 - 0x40010FFF : gpio
+  0x00000000 - 0x00003FFF : ram
+  0x40000000 - 0x40000FFF : timer
+  0x40001000 - 0x40001FFF : gpio
   ```
 
-  Any other address, e.g. `0x0001_0000`, returns `PSLVERR`.
+  Any other address, e.g. `0x0000_4000`, completes with an AXI `DECERR`.
 
 ### Generated ports
 
 ```systemverilog
-module nocSensor
+module nocSoc
+  // fabric clock domain (fabric)
 ( input  var logic        i_fabricClk
 , input  var logic        i_fabricArst_n
+  // cpu clock domain
 , input  var logic        i_cpuClk
 , input  var logic        i_cpuArst_n
-, input  var logic        i_peripheralClk
-, input  var logic        i_peripheralArst_n
+  // periph clock domain
+, input  var logic        i_periphClk
+, input  var logic        i_periphArst_n
 
-  // cpu: APB initiator, router 0, clock cpu
-, input  var logic [31:0] i_cpuPaddr
-, input  var logic [31:0] i_cpuPwdata
-, input  var logic        i_cpuPwrite
-, input  var logic [3:0]  i_cpuPstrb
-, input  var logic        i_cpuPsel
-, input  var logic        i_cpuPenable
-, output var logic        o_cpuPready
-, output var logic        o_cpuPslverr
-, output var logic [31:0] o_cpuPrdata
+  // cpu: AXI4-Lite initiator, router 0, clock cpu
+, input  var logic [31:0] i_cpuAwaddr
+, input  var logic        i_cpuAwvalid
+, output var logic        o_cpuAwready
+, input  var logic [31:0] i_cpuWdata
+, input  var logic [3:0]  i_cpuWstrb
+, input  var logic        i_cpuWvalid
+, output var logic        o_cpuWready
+, output var logic [1:0]  o_cpuBresp
+, output var logic        o_cpuBvalid
+, input  var logic        i_cpuBready
+, input  var logic [31:0] i_cpuAraddr
+, input  var logic        i_cpuArvalid
+, output var logic        o_cpuArready
+, output var logic [31:0] o_cpuRdata
+, output var logic [1:0]  o_cpuRresp
+, output var logic        o_cpuRvalid
+, input  var logic        i_cpuRready
 
-  // dsp: APB initiator ...   i_dspPaddr ... o_dspPrdata
+  // ram: AXI4-Lite target, router 1, clock fabric
+  //   o_ramAwaddr ... o_ramRready (mirror image of the cpu ports)
 
-  // sram: APB target, router 4, clock fabric
-, output var logic [31:0] o_sramPaddr
-, output var logic [31:0] o_sramPwdata
-, output var logic        o_sramPwrite
-, output var logic [3:0]  o_sramPstrb
-, output var logic        o_sramPsel
-, output var logic        o_sramPenable
-, input  var logic        i_sramPready
-, input  var logic        i_sramPslverr
-, input  var logic [31:0] i_sramPrdata
+  // timer: APB target, router 2, clock periph
+, output var logic [31:0] o_timerPaddr
+, output var logic [31:0] o_timerPwdata
+, output var logic        o_timerPwrite
+, output var logic [3:0]  o_timerPstrb
+, output var logic        o_timerPsel
+, output var logic        o_timerPenable
+, input  var logic        i_timerPready
+, input  var logic        i_timerPslverr
+, input  var logic [31:0] i_timerPrdata
 
-  // timer, gpio: APB targets ...   o_timerPaddr ... i_gpioPrdata
+  // gpio: APB target, router 3, clock periph
+  //   o_gpioPaddr ... i_gpioPrdata
 );
 ```
 
-Each processor's APB bus connects to its `i_<name>*`/`o_<name>*` ports, each
+The CPU's AXI4-Lite bus connects to the `i_cpu*`/`o_cpu*` ports, each
 peripheral to its `o_<name>*`/`i_<name>*` ports, and each clock/reset pair to
-the corresponding clock generator. The address `paddr` presented to a target
-is the full 32-bit system address.
+the corresponding clock generator. The address presented to a target is the
+full 32-bit system address.
 
 ### Generated testbench
 
-`tb/tb_nocSensor.sv` drives the three clocks at different frequencies and
-attaches an `apbSlaveModel` register file to every target (word `i` resets to
-a per-target base + `i`). Concurrently, each initiator in its own clock domain:
+`tb/tb_nocSoc.sv` drives the three clocks at different frequencies and
+attaches a register-file slave model to every target (`axiLiteSlaveModel` for
+`ram`, `apbSlaveModel` for `timer` and `gpio`; word `i` resets to a per-target
+base + `i`). The `cpu`, in its own clock domain:
 
 1. reads the base of every region and checks the reset value,
-2. writes and reads back a word it alone owns in every region,
-3. reads an unmapped address and expects `PSLVERR`.
+2. writes and reads back a word in every region,
+3. reads an unmapped address and expects `DECERR`.
 
 ```
-=== 26/26 checks PASSED ===
+=== 10/10 checks PASSED ===
 ```
 
-A second example,
+Another example,
 [`mixedProtocol.json`](https://github.com/tms4517/networkOnChip/blob/main/autoConfiguration/examples/mixedProtocol.json),
 connects AXI4-Lite, AHB-Lite and APB initiators to one APB peripheral on a 2x2
 mesh and exercises the protocol-conversion path (12/12 checks).
