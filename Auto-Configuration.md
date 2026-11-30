@@ -186,9 +186,10 @@ Template:
 }
 ```
 
-## Example: singleProtocol.json
+## Example: SoC with mixed AXI4-Lite and APB
 
 [`autoConfiguration/examples/singleProtocol.json`](https://github.com/tms4517/networkOnChip/blob/main/autoConfiguration/examples/singleProtocol.json)
+(despite its file name, this example mixes protocols)
 describes a small RISC-V style SoC (the configuration used by
 [example_networkOnChip_1](https://github.com/tms4517/example_networkOnChip_1)):
 one AXI4-Lite CPU, an AXI4-Lite RAM and two APB peripherals across three clock

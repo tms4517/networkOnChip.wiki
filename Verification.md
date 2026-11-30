@@ -770,7 +770,7 @@ Initiator 1 transactions:
 ## Protocol Assertions
 
 The AXI-Lite testbenches bind a reusable SystemVerilog protocol checker,
-`axil_checker.sv` (in `tb/assertions/`), to every AXI4-Lite port. It is compiled
+`axil_checker.sv` (in `tb/directedTb/assertions/`), to every AXI4-Lite port. It is compiled
 into the simulation with Verilator's `--assert` flag; any violation fires a
 `$error` tagged with the instance's `LABEL`, and coverage points confirm every
 channel actually handshakes. The checker was adapted from the
@@ -789,7 +789,7 @@ while `rst_n` is low):
 | 2 — Payload stability | `AWADDR`, `ARADDR`, `WDATA`/`WSTRB`, and `RDATA`/`RRESP` must stay stable while `VALID` is high and `READY` is low. |
 | 3 — No X on VALID | Every `*VALID` must be a known value after reset. |
 | 4 — No X on RDATA | `RDATA` must not contain X/Z while `RVALID` is high. |
-| 5 — Legal responses | `BRESP` and `RRESP` must be `OKAY` or `SLVERR`-free — an error response (`SLVERR`/`DECERR`) is flagged. |
+| 5 — Legal responses | `BRESP` and `RRESP` must be `OKAY`; an error response (`SLVERR`/`DECERR`) is flagged. |
 
 **Coverage:** five `cover property` points confirm that each channel
 (`AW`, `W`, `B`, `AR`, `R`) is exercised with at least one `VALID && READY`
@@ -1138,6 +1138,7 @@ Each test passes only when all **12** checks succeed.
 - Payload padding: native 69/71-bit payloads carried over a 96-bit fabric payload.
 - Cross-protocol sharing of a single endpoint — each master correctly reads data written by the other two protocols.
 - Write/read data consistency and baseline (reset-value) reads through the conversion chain.
+- Single-outstanding serialisation at the target wrapper (one transaction driven onto the peripheral bus at a time) with responses re-tagged and routed back to the originating initiator.
 
 ### nocBridgeIntegration4: mixed protocols, two NIs per router
 
@@ -1162,7 +1163,6 @@ The APB slave resets to `0xA000_0000`..`0xA333_3333` and the AHB slave to
 This covers the NI-ID fields through the bridge wrappers, `niRouterPort`
 ingress arbitration and egress demux on both routers, and response return to the
 correct initiator on a shared router.
-- Single-outstanding serialisation at the target wrapper (one transaction driven onto the peripheral bus at a time) with responses re-tagged and routed back to the originating initiator.
 
 ## Clock-Domain-Crossing Tests
 

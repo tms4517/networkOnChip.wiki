@@ -6,9 +6,12 @@ The implementation consists of a **2D mesh Network-on-Chip (NoC)** with the foll
 
 The NoC uses a 2D mesh topology where routers are arranged in a grid pattern. Each router connects to:
 - **Four neighboring routers** (North, South, East, West) - except edge routers which have fewer connections
-- **Two local Network Interface (NI)**: one converts packets from the router to
-a communication protocol that an IP block can understand; the other converts
-a communication protocol from IP blocks to packets that can be routed.
+- **One local Network Interface (NI) port**: an ingress/egress pair that
+connects the router to a network interface. An initiator NI converts an IP
+block's bus protocol into packets that can be routed; a target NI converts
+packets back into a bus protocol the IP block understands. Several NIs can
+share the port through `niRouterPort` (see
+[Sharing a router port](#sharing-a-router-port-multiple-nis-per-router)).
 
 ## Packet Format
 
@@ -38,6 +41,9 @@ The payload carries a single APB access phase:
 |PADDR (32 bits) |PWDATA (32 bits)|PWRITE |PSTRB (4 bits)   |
 -------------------------------------------------------------------------------
 ```
+
+The fields are defined in `pa_noc` as the packed struct `ty_APB_PAYLOAD`. On a
+read response `PWDATA` carries `PRDATA` and `PSTRB[0]` carries `PSLVERR`.
 
 ### Default packet (`MAX_NI_PER_ROUTER = 1`)
 
@@ -126,8 +132,9 @@ main stages:
     - `destinationCol = packet[COORD_WIDTH-1:0]`
     - `destinationRow = packet[2*COORD_WIDTH-1:COORD_WIDTH]`
 
-    Source coordinates occupy `packet[4*COORD_WIDTH-1:2*COORD_WIDTH]` but are
-    not inspected by the router — they are carried transparently for use by
+    Source coordinates (and, when `MAX_NI_PER_ROUTER > 1`, the NI ID fields)
+    sit above these bits (`packet[4*COORD_WIDTH-1:2*COORD_WIDTH]` when there
+    are no NI IDs) but are not inspected by the router — they are carried transparently for use by
     the destination NI.
 
     Routing policy is deterministic XY:
@@ -224,8 +231,8 @@ local subordinate/slave as manager on behalf of a remote initiator):
 | Protocol | Initiator NI | Target NI | Payload width |
 |----------|--------------|-----------|---------------|
 | APB | `niApbInitiator` | `niApbTarget` | `APB_PAYLOAD_WIDTH = 69` |
-| AXI4-Lite | `niAxiLiteInitiator` | `niAxiLiteTarget` | `AXI_LITE_PAYLOAD_WIDTH = 71` |
-| AHB-Lite | `niAhbInitiator` | `niAhbTarget` | `AHB_PAYLOAD_WIDTH = 71` |
+| AXI4-Lite | `niAxiLiteInitiator` | `niAxiLiteTarget` | `$bits(ty_AXI_LITE_PAYLOAD) = 71` |
+| AHB-Lite | `niAhbInitiator` | `niAhbTarget` | `$bits(ty_AHB_PAYLOAD) = 71` |
 
 #### Supported protocol variants
 
@@ -243,8 +250,11 @@ Common characteristics across all three:
 
 - **One 32-bit access at a time** — no bursts and no pipelined/multi-outstanding
   transactions (each initiator NI holds a single access in flight).
-- **Writes are posted** at the target (completed locally, no response packet);
-  **reads round-trip** a response packet through the mesh.
+- **APB and AHB-Lite writes are posted**: the initiator completes the write as
+  soon as the mesh accepts the request, and the target sends no response packet.
+  **AXI4-Lite writes are not posted**: the target returns a response packet
+  carrying `BRESP`, and the initiator drives `B` only after it arrives.
+- **Reads round-trip** a response packet through the mesh for all three.
 - **No timeout** — correctness relies on the NoC returning exactly one response
   per read request.
 
@@ -325,7 +335,7 @@ counterpart of `niApbInitiator`.
 
 #### AXI-Lite payload
 
-The AXI-Lite payload is `AXI_LITE_PAYLOAD_WIDTH = 71` bits, encoded (MSB-first)
+The AXI-Lite payload (`pa_noc::ty_AXI_LITE_PAYLOAD`) is 71 bits, encoded (MSB-first)
 as:
 
 ```text
@@ -469,7 +479,7 @@ one cycle later in the data phase.
   `MAX_NI_PER_ROUTER > 1`, the destination NI ID), packs the AHB fields into the
   payload, forwards the request packet, and completes the AHB access (`OKAY`) as
   soon as the mesh accepts it — no response round-trip is awaited (matching the
-  APB/AXI NIs).
+  APB NIs; AXI4-Lite writes instead wait for a response packet).
 - **Read:** forwards a request packet with `HWRITE` cleared and stalls the data
   phase (`HREADYOUT` low) until the response packet returns with `HRDATA` and
   the response status.
@@ -490,8 +500,8 @@ The AHB-Lite payload is `71` bits, encoded (MSB-first) as:
 
 `HDATA` carries `HWDATA` on a write request and `HRDATA` on a read response;
 `HRESP` is zero on a request and carries the AHB-Lite response (`0 = OKAY`,
-`1 = ERROR`) on a response. The width and field offsets are defined in
-`pa_noc` as `AHB_PAYLOAD_WIDTH` and the `AHB_*_LSB` constants.
+`1 = ERROR`) on a response. The fields are defined in
+`pa_noc` as the packed struct `ty_AHB_PAYLOAD`.
 
 #### How it works (FSM)
 

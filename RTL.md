@@ -2,7 +2,17 @@
 
 ## Module Hierarchy
 
+The RTL is split into a package plus three folders: `rtl/fabric/` (mesh,
+routers and CDC primitives), `rtl/ni/` (network interfaces) and `rtl/bridge/`
+(target-side protocol conversion). `rtl/noc.f` lists the package, fabric and
+NI sources; bridge files are added separately when a mixed-protocol mesh needs
+them.
+
+**Package**
+
 - **[pa_noc.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/pa_noc.sv):** Package containing shared NoC parameters, type definitions, and packet-field constants used across the RTL.
+
+**Fabric (`rtl/fabric/`)**
 
 - **[noc.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/noc.sv):** Top-level NoC wrapper that instantiates and configures the mesh fabric and external interfaces.
 
@@ -16,11 +26,31 @@
 
 - **[synchronousFifo.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/synchronousFifo.sv):** Parameterized single-clock FIFO used at router inputs for buffering and backpressure, with pointer-based full/empty detection.
 
+- **[asyncFifo.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/asyncFifo.sv):** Dual-clock first-word-fall-through FIFO (Gray-coded pointers, two-flop synchronisers) used for clock-domain crossing.
+
+- **[cdcNiBridge.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/cdcNiBridge.sv):** Two `asyncFifo`s (NI→fabric and fabric→NI) that let an NI run on a clock unrelated to the fabric clock.
+
+**Network interfaces (`rtl/ni/`)**
+
 - **[niApbInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niApbInitiator.sv):** APB-master-side network interface. Accepts APB transactions, performs address-map lookup to determine destination coordinates, packs the APB fields into a NoC packet with embedded source coordinates (`SRC_ROW`/`SRC_COL`), and drives the packet into the mesh. For reads, it waits for a response packet carrying PRDATA.
 
 - **[niApbTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niApbTarget.sv):** APB-slave-side network interface. Receives request packets from the mesh, extracts source coordinates and APB fields, drives APB transactions to the local slave, and for reads assembles a response packet routed back to the original initiator using the extracted source coordinates. Parameterized with `MY_ROW`/`MY_COL` to identify its own position for the response packet's source field.
 
+- **[niAxiLiteInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niAxiLiteInitiator.sv):** AXI4-Lite counterpart of `niApbInitiator`. Presents an AXI4-Lite subordinate interface to a local manager and returns `B`/`R` only after the response packet arrives.
+
+- **[niAxiLiteTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niAxiLiteTarget.sv):** AXI4-Lite counterpart of `niApbTarget`. Drives a local AXI4-Lite subordinate and returns a response packet for both reads and writes.
+
+- **[niAhbInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niAhbInitiator.sv):** AHB-Lite counterpart of `niApbInitiator`. Writes are posted; reads stall the data phase until the response packet returns.
+
+- **[niAhbTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niAhbTarget.sv):** AHB-Lite counterpart of `niApbTarget`. Drives a local AHB-Lite subordinate; returns a response packet for reads only.
+
 - **[niRouterPort.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niRouterPort.sv):** Shared-port multiplexer that lets up to `MAX_NI_PER_ROUTER` local network interfaces (any mix of initiators/targets) share a router's single NI port. Ingress (NI→router) uses a round-robin arbiter; egress (router→NI) demultiplexes each incoming packet to one local NI by its destination `NI_ID` field. Degenerates to a transparent pass-through when `MAX_NI_PER_ROUTER == 1`.
+
+**Protocol bridges (`rtl/bridge/`)**
+
+- **[apbTargetBridge.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/bridge/apbTargetBridge.sv), [ahbTargetBridge.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/bridge/ahbTargetBridge.sv), [axiTargetBridge.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/bridge/axiTargetBridge.sv):** Target wrappers for an APB, AHB-Lite or AXI4-Lite peripheral in a mixed-protocol mesh. Each decodes the packet's protocol opcode, steers it to the matching target NI and bridge, and muxes the result onto the single peripheral bus.
+
+- **[axiLiteToApbBridge.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/bridge/axiLiteToApbBridge.sv), [ahbToApbBridge.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/bridge/ahbToApbBridge.sv), [axiLiteToAhbBridge.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/bridge/axiLiteToAhbBridge.sv), [apbToAhbBridge.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/bridge/apbToAhbBridge.sv), [ahbToAxiLiteBridge.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/bridge/ahbToAxiLiteBridge.sv), [apbToAxiLiteBridge.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/bridge/apbToAxiLiteBridge.sv):** Single-beat bus-to-bus converters used inside the target wrappers (see [Protocol bridges](https://github.com/tms4517/networkOnChip/wiki/Architecture#protocol-bridges)).
 
 ## Mesh
 
