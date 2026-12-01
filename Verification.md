@@ -901,8 +901,11 @@ path works independently of the write path. Register select uses `addr[3:2]`.
 **AXI-Lite subordinate model (in `tb_niAxiLiteTarget_top.sv`):**
 
 A zero-wait-state AXI4-Lite subordinate with four word-aligned 32-bit registers.
-It holds `AWREADY`/`WREADY`/`ARREADY` high, latches writes on `WVALID && WREADY`,
-and always returns `BRESP = OKAY` / `RRESP = OKAY`. Reset values:
+Like the common Xilinx AXI4-Lite template, it asserts `AWREADY`/`WREADY` only
+when `AWVALID` and `WVALID` are both high, so a manager that waits for
+`AWREADY` before asserting `WVALID` would deadlock. It holds `ARREADY` high,
+latches writes on `WVALID && WREADY`, and always returns `BRESP = OKAY` /
+`RRESP = OKAY`. Reset values:
 
 | Register | Address | Reset Value |
 |----------|---------|-------------|

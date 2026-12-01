@@ -432,7 +432,8 @@ the AXI4-Lite counterpart of `niApbTarget`.
    incoming packet for response routing, and unpacks/latches the AXI payload
    (`ADDR`, `DATA`, `WSTRB`, `WRITE`) so the fields stay stable across all AXI
    phases.
-3. **Write:** drives `AWADDR`, then `WDATA`/`WSTRB`, then captures `BRESP`.
+3. **Write:** drives `AWADDR` and `WDATA`/`WSTRB` together, then captures
+   `BRESP`.
 4. **Read:** drives `ARADDR`, then captures `RDATA`/`RRESP`.
 5. Assembles a response packet using its own position (`MY_ROW`/`MY_COL`) as the
    source and the original requester's coordinates as the destination, echoing
@@ -447,8 +448,8 @@ A single FSM handles exactly one request at a time:
 
 ```text
 ST_IDLE
-  ├─ write → ST_AW → ST_W → ST_B ─┐
-  └─ read  → ST_AR → ST_R ────────┴→ ST_RESP → ST_IDLE
+  ├─ write → ST_WRITE → ST_B ───┐
+  └─ read  → ST_AR → ST_R ──────┴→ ST_RESP → ST_IDLE
 ```
 
 - New work is accepted **only in `ST_IDLE`**, gated by a completed router-to-NI
@@ -458,9 +459,11 @@ ST_IDLE
   pushed its response packet back into the mesh — this is the
   **single-outstanding** property that keeps concurrent transactions to a shared
   subordinate cleanly serialized.
-- `AW`/`W` (and `AR`) are separate sequential states, so the target never
-  presents `AW` and `W` simultaneously; it advances one channel at a time on
-  that channel's own ready/valid handshake.
+- `ST_WRITE` presents `AW` and `W` together, as AXI requires: a manager must
+  not wait for `AWREADY` before asserting `WVALID`, because a subordinate may
+  wait for both valids before asserting `AWREADY` (e.g. the Xilinx AXI4-Lite
+  template). Each valid drops once its own handshake completes, and the FSM
+  moves to `ST_B` when both have completed.
 - Both paths converge on `ST_RESP`, which blocks until `i_niToRouterReady`
   accepts the response packet. The response is emitted only after the local
   subordinate has actually completed the access, so it is never premature.
