@@ -221,20 +221,33 @@ Four back-to-back APB writes are issued:
 
 For each transaction the testbench:
 1. Drives the APB setup and access phases.
-2. Waits for `PREADY` from the NI (timeout = `TIMEOUT_CYCLES`).
-3. After acceptance, monitors the destination router's NI output for a valid packet.
-4. Decodes the arriving packet and checks `PADDR`, `PWDATA`, `PWRITE`, and `PSTRB` against expected values.
+2. While in the access phase, monitors the destination router's NI output for
+   the request packet and checks `PADDR`, `PWDATA`, `PWRITE`, and `PSTRB`
+   against expected values.
+3. Waits for `PREADY` from the NI (timeout = `TIMEOUT_CYCLES`) and fails if it
+   arrives before the request has reached its destination (writes are
+   non-posted).
+
+Every node other than the initiator's is a minimal echo target in
+`tb_niApbInitiator_top.sv`: it captures each request packet and sends it back
+to the requester with the source/destination header halves swapped and
+`PSLVERR` cleared, which completes the write.
 
 **What it covers:**
 - APB-to-packet serialisation correctness in `niApbInitiator`.
 - Address-map lookup and destination coordinate encoding.
 - End-to-end packet delivery through the mesh for multiple destinations.
 - APB handshake protocol (PSEL/PENABLE/PREADY) compliance.
+- Non-posted write completion: `PREADY` only after the write response returns.
 - Payload integrity across varying hop distances.
 
 **Timing diagram:**
 
 ![niApbInitiator waveform](docs/niApbInitiator_waveform.png)
+
+> The waveform was captured before writes became non-posted; `o_pready` now
+> pulses after the destination's `isDestination` pulse and the echoed response
+> have returned, not when the router accepts the request.
 
 The waveform shows the four APB write transactions executing sequentially:
 
@@ -264,7 +277,7 @@ make niApbTargetTb [options]
 |----------|---------|-------------|
 | `GRID_WIDTH` | `4` | Side length of the router mesh. |
 | `MAX_SIM_TIME` | `10000` | Maximum number of simulation half-edges before forced termination. |
-| `TIMEOUT_CYCLES` | `512` | Number of posedges to wait for packet acceptance, APB completion, or read response before declaring a timeout failure. |
+| `TIMEOUT_CYCLES` | `512` | Number of posedges to wait for packet acceptance or the (read or write) response packet before declaring a timeout failure. |
 
 ### APB Target NI Test (`tb_niApbTarget.cpp`)
 
@@ -273,8 +286,8 @@ make niApbTargetTb [options]
 Injects NoC request packets at a source router (0,0) destined for an
 `niApbTarget` connected at router (1,1). The target NI unpacks each packet,
 drives a full APB transaction (setup + access phase) to a simple 4-register
-slave model, and — for read transactions — sends a response packet carrying
-`PRDATA` back through the mesh to the source router.
+slave model, and sends a response packet back through the mesh to the source
+router — carrying `PRDATA` for reads, and `PWRITE`/`PSLVERR` for writes.
 
 The testbench exercises both write and read paths in sequence:
 
@@ -295,7 +308,7 @@ confirm the slave model and read path work independently of the write path.
 For each test the C++ driver:
 1. Packs the APB fields (PADDR, PWDATA, PWRITE, PSTRB) into a NoC packet with source coordinates (0,0) and destination coordinates (1,1).
 2. Drives the packet on the source router's NI input and waits for ready handshake.
-3. For writes: waits for the APB `PSEL` monitor to deassert (transaction complete).
+3. For writes: waits for the write response packet at the source router's NI output and checks `PWRITE` is echoed and `PSLVERR` is low.
 4. For reads: waits for a response packet at the source router's NI output, then extracts `PRDATA` from the PWDATA field position and compares against the expected value. The response is dynamically routed back using the source coordinates from the original request.
 
 **What it covers:**
@@ -535,10 +548,13 @@ Four back-to-back AHB writes are issued (all `HSIZE = 2`, 32-bit, `HTRANS = NONS
 | 3 | `0x3000000C` | `0xA5A5A5A5` | (3,3) |
 
 For each transaction the testbench drives the AHB address and data phases
-(`HSEL`, `HADDR`, `HWDATA`, `HWRITE`, `HSIZE`, `HTRANS`), waits for the NI to
-complete via `HREADYOUT` with `HRESP = OKAY`, then monitors the destination
-router's NI output for a valid packet and decodes it to check `HADDR`, `HWDATA`,
-`HWRITE`, `HSIZE`, and `HTRANS` against expected values.
+(`HSEL`, `HADDR`, `HWDATA`, `HWRITE`, `HSIZE`, `HTRANS`), monitors the
+destination router's NI output for the request packet and decodes it to check
+`HADDR`, `HWDATA`, `HWRITE` and `HSIZE`, then waits for the NI to complete via
+`HREADYOUT` with `HRESP = OKAY`. Completion before the request has reached its
+destination is a failure (writes are non-posted). As in the APB initiator test,
+every other node of `tb_niAhbInitiator_top.sv` is an echo target that returns
+each request to its sender with `HRESP` cleared.
 
 **Address map (in `tb_niAhbInitiator_top.sv`):**
 
@@ -570,7 +586,7 @@ make niAhbTargetTb [options]
 |----------|---------|-------------|
 | `GRID_WIDTH` | `4` | Side length of the router mesh. |
 | `MAX_SIM_TIME` | `10000` | Maximum number of simulation half-edges before forced termination. |
-| `TIMEOUT_CYCLES` | `512` | Number of posedges to wait for packet acceptance, AHB completion, or read response before declaring a timeout failure. |
+| `TIMEOUT_CYCLES` | `512` | Number of posedges to wait for packet acceptance or the (read or write) response packet before declaring a timeout failure. |
 
 ### AHB Target NI Test (`tb_niAhbTarget.cpp`)
 
@@ -578,9 +594,9 @@ make niAhbTargetTb [options]
 
 Injects NoC request packets at a source router (0,0) destined for an
 `niAhbTarget` connected at router (1,1). The target NI unpacks each packet,
-drives a full AHB transaction to a zero-wait-state 4-register slave model, and —
-for reads — sends a response packet carrying `HRDATA` back through the mesh to
-the source router.
+drives a full AHB transaction to a zero-wait-state 4-register slave model, and
+sends a response packet back through the mesh to the source router — carrying
+`HRDATA` for reads, and `HWRITE`/`HRESP` for writes (checked as `OKAY`).
 
 | Test | Type | Address | Write Data | Expected Read Data |
 |------|------|---------|------------|--------------------|

@@ -32,17 +32,17 @@ them.
 
 **Network interfaces (`rtl/ni/`)**
 
-- **[niApbInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niApbInitiator.sv):** APB-master-side network interface. Accepts APB transactions, performs address-map lookup to determine destination coordinates, packs the APB fields into a NoC packet with embedded source coordinates (`SRC_ROW`/`SRC_COL`), and drives the packet into the mesh. For reads, it waits for a response packet carrying PRDATA.
+- **[niApbInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niApbInitiator.sv):** APB-master-side network interface. Accepts APB transactions, performs address-map lookup to determine destination coordinates, packs the APB fields into a NoC packet with embedded source coordinates (`SRC_ROW`/`SRC_COL`), and drives the packet into the mesh. It then waits for the response packet (PRDATA/PSLVERR for reads, PSLVERR for writes — writes are non-posted).
 
-- **[niApbTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niApbTarget.sv):** APB-slave-side network interface. Receives request packets from the mesh, extracts source coordinates and APB fields, drives APB transactions to the local slave, and for reads assembles a response packet routed back to the original initiator using the extracted source coordinates. Parameterized with `MY_ROW`/`MY_COL` to identify its own position for the response packet's source field.
+- **[niApbTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niApbTarget.sv):** APB-slave-side network interface. Receives request packets from the mesh, extracts source coordinates and APB fields, drives APB transactions to the local slave, and assembles a response packet (reads and writes) routed back to the original initiator using the extracted source coordinates. Parameterized with `MY_ROW`/`MY_COL` to identify its own position for the response packet's source field.
 
 - **[niAxiLiteInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niAxiLiteInitiator.sv):** AXI4-Lite counterpart of `niApbInitiator`. Presents an AXI4-Lite subordinate interface to a local manager and returns `B`/`R` only after the response packet arrives.
 
 - **[niAxiLiteTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niAxiLiteTarget.sv):** AXI4-Lite counterpart of `niApbTarget`. Drives a local AXI4-Lite subordinate and returns a response packet for both reads and writes.
 
-- **[niAhbInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niAhbInitiator.sv):** AHB-Lite counterpart of `niApbInitiator`. Writes are posted; reads stall the data phase until the response packet returns.
+- **[niAhbInitiator.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niAhbInitiator.sv):** AHB-Lite counterpart of `niApbInitiator`. Writes are non-posted; reads and writes stall the data phase until the response packet returns.
 
-- **[niAhbTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niAhbTarget.sv):** AHB-Lite counterpart of `niApbTarget`. Drives a local AHB-Lite subordinate; returns a response packet for reads only.
+- **[niAhbTarget.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niAhbTarget.sv):** AHB-Lite counterpart of `niApbTarget`. Drives a local AHB-Lite subordinate; returns a response packet for reads and writes.
 
 - **[niRouterPort.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/ni/niRouterPort.sv):** Shared-port multiplexer that lets up to `MAX_NI_PER_ROUTER` local network interfaces (any mix of initiators/targets) share a router's single NI port. Ingress (NI→router) uses a round-robin arbiter; egress (router→NI) demultiplexes each incoming packet to one local NI by its destination `NI_ID` field. Degenerates to a transparent pass-through when `MAX_NI_PER_ROUTER == 1`.
 

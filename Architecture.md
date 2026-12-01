@@ -264,13 +264,14 @@ Common characteristics across all three:
 
 - **One 32-bit access at a time** — no bursts and no pipelined/multi-outstanding
   transactions (each initiator NI holds a single access in flight).
-- **APB and AHB-Lite writes are posted**: the initiator completes the write as
-  soon as the mesh accepts the request, and the target sends no response packet.
-  **AXI4-Lite writes are not posted**: the target returns a response packet
-  carrying `BRESP`, and the initiator drives `B` only after it arrives.
+- **All writes are non-posted** (APB, AHB-Lite and AXI4-Lite alike): the
+  target returns a response packet once the local subordinate has completed the
+  write, and the initiator completes the bus write (`PREADY`, `HREADYOUT` or
+  `B`) only after that response arrives. Write errors (`PSLVERR`, `HRESP`,
+  `BRESP`) are therefore reported back to the manager.
 - **Reads round-trip** a response packet through the mesh for all three.
 - **No timeout** — correctness relies on the NoC returning exactly one response
-  per read request.
+  per request.
 
 All NIs share the same mesh packet format, source-based response routing, and
 single-outstanding-transaction discipline; they differ only in the local bus
@@ -294,12 +295,14 @@ Sits between an APB master and a router NI port. On every APB access phase it:
    parameters), the decoded destination coordinates, and — when NI IDs are
    enabled — its own `NI_ID` as source NI ID plus the decoded destination NI ID.
 4. Drives the packet into the mesh and stalls the APB bus until accepted.
-5. For reads: waits for a response packet carrying PRDATA back from the target.
+5. Waits for the response packet from the target and completes the APB access
+   on its arrival: `PRDATA` for reads, and `PSLVERR` for both reads and writes
+   (writes are non-posted).
 6. If the address misses the map (`!addrHit`), the APB transaction completes
    immediately with a `SLVERR` response and no packet is sent.
 
-A small FSM (`ST_IDLE` → `ST_READ_RESP`) tracks outstanding reads so a read
-request is not re-sent while the initiator waits for its response.
+A small FSM (`ST_IDLE` → `ST_RESP`) tracks the outstanding request so it is not
+re-sent while the initiator waits for its response.
 
 ### niApbTarget
 
@@ -315,8 +318,9 @@ On receiving a request packet:
 4. Drives a full APB transaction through its FSM
    (`ST_IDLE` → `ST_APB_SETUP` → `ST_APB_ACCESS` → `ST_RESP`) to the local
    slave.
-5. For reads: assembles a response packet with its own position as source
-   (`MY_ROW`/`MY_COL`) and the original requester's coordinates as destination.
+5. Assembles a response packet (reads and writes) with its own position as
+   source (`MY_ROW`/`MY_COL`) and the original requester's coordinates as
+   destination, carrying `PRDATA` (reads), the echoed `PWRITE`, and `PSLVERR`.
    When NI IDs are enabled it also echoes its own `NI_ID` as the response source
    NI ID and the requester's source NI ID as the response destination NI ID, so
    the reply is demuxed back to the correct initiator.
@@ -491,12 +495,12 @@ one cycle later in the data phase.
 
 #### What it does
 
-- **Write:** posted. Decodes `HADDR` against the configurable address map
+- **Write:** non-posted. Decodes `HADDR` against the configurable address map
   (`ADDR_MAP`) to select the destination router (and, when
   `MAX_NI_PER_ROUTER > 1`, the destination NI ID), packs the AHB fields into the
-  payload, forwards the request packet, and completes the AHB access (`OKAY`) as
-  soon as the mesh accepts it — no response round-trip is awaited (matching the
-  APB NIs; AXI4-Lite writes instead wait for a response packet).
+  payload, forwards the request packet, and stalls the data phase until the
+  write response packet returns; `HRESP` reflects the remote write status
+  (same as the APB and AXI4-Lite NIs).
 - **Read:** forwards a request packet with `HWRITE` cleared and stalls the data
   phase (`HREADYOUT` low) until the response packet returns with `HRDATA` and
   the response status.
@@ -524,28 +528,27 @@ The AHB-Lite payload is `71` bits, encoded (MSB-first) as:
 
 ```text
 ST_IDLE → ST_SETUP
-  ├─ miss        → ST_ERR1 → ST_ERR2 → ST_IDLE
-  ├─ write, hit  → ST_SEND → ST_OKAY → ST_IDLE
-  └─ read,  hit  → ST_SEND → ST_WAIT → ST_OKAY / ST_ERR1 → ST_IDLE
+  ├─ miss → ST_ERR1 → ST_ERR2 → ST_IDLE
+  └─ hit  → ST_SEND → ST_WAIT → ST_OKAY / ST_ERR1 → ST_IDLE
 ```
 
 - `ST_IDLE` samples the address phase (`HSEL && HREADY && HTRANS[1]`) and enters
   the data phase; `ST_SETUP` captures `HWDATA` and routes to send or error.
-- `ST_SEND` holds until the mesh accepts the request; writes then complete
-  (`ST_OKAY`), reads wait in `ST_WAIT` for the response packet.
+- `ST_SEND` holds until the mesh accepts the request; reads and writes then
+  wait in `ST_WAIT` for the response packet.
 - Error responses use the AHB-Lite two-cycle sequence (`ST_ERR1`/`ST_ERR2`:
   `HREADYOUT=0,HRESP=1` then `HREADYOUT=1,HRESP=1`).
 - The NI holds at most **one outstanding transaction** (non-pipelined) and has
-  **no timeout**, relying on the NoC to return exactly one response per read
+  **no timeout**, relying on the NoC to return exactly one response per
   request.
 
 ### niAhbTarget
 
 Sits between a router NI port and a local **AHB-Lite subordinate**. It receives
 request packets from a remote initiator NI, unpacks the AHB-Lite fields, and
-drives a full AHB-Lite transaction as the **manager** towards the subordinate;
-for reads it packs the result into a response packet routed back to the
-requester. It is the AHB-Lite counterpart of `niApbTarget`.
+drives a full AHB-Lite transaction as the **manager** towards the subordinate,
+then packs the result into a response packet routed back to the requester. It
+is the AHB-Lite counterpart of `niApbTarget`.
 
 #### What it does
 
@@ -558,27 +561,23 @@ requester. It is the AHB-Lite counterpart of `niApbTarget`.
 3. Drives the AHB address phase (`HTRANS = NONSEQ`, `HSEL`, `HADDR`, `HWRITE`,
    `HSIZE`) then the data phase (`HWDATA` for writes), capturing `HRDATA`/`HRESP`
    when the slave completes.
-4. **Write:** posted — the access completes locally with **no response packet**
-   (matching `niApbTarget`).
-5. **Read:** assembles a response packet using its own position
+4. Assembles a response packet (reads and writes) using its own position
    (`MY_ROW`/`MY_COL`) as the source and the requester's coordinates as the
-   destination, echoing `HRDATA`/`HRESP` in the payload. When NI IDs are enabled
-   it also echoes its own `NI_ID` as response source NI ID and the requester's
-   source NI ID as the response destination NI ID.
+   destination, echoing `HRDATA`, `HWRITE` and `HRESP` in the payload. When NI
+   IDs are enabled it also echoes its own `NI_ID` as response source NI ID and
+   the requester's source NI ID as the response destination NI ID.
 
 #### How it works (FSM)
 
 ```text
-ST_IDLE → ST_ADDR → ST_DATA
-  ├─ write → ST_IDLE            (posted, no response)
-  └─ read  → ST_RESP → ST_IDLE
+ST_IDLE → ST_ADDR → ST_DATA → ST_RESP → ST_IDLE
 ```
 
 - New work is accepted **only in `ST_IDLE`** (gated by
   `reqAccept = i_routerToNiValid && o_routerToNiReady`), giving the same
   **single-outstanding** serialization as the APB/AXI targets.
 - `ST_ADDR` drives the address phase and `ST_DATA` the data phase, each advancing
-  on the slave's `HREADY`; reads then send the response in `ST_RESP`.
+  on the slave's `HREADY`; the response is then sent in `ST_RESP`.
 - There is **no timeout**: a subordinate that never asserts `HREADY` parks the
   FSM and holds the shared router port busy.
 
@@ -742,7 +741,7 @@ Inside a wrapper:
 The wrapper serves **one transaction at a time**: a `busy` flag latches the
 active protocol on accept, holds `o_routerToNiReady` low so no further packet is
 taken while busy, and clears when the active target NI returns to idle (after it
-has driven the peripheral bus and, for reads, emitted its response). Only the
+has driven the peripheral bus and emitted its response). Only the
 active target NI's response-ready is forwarded, so exactly one source drives the
 shared peripheral bus and response channel.
 
