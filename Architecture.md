@@ -99,15 +99,18 @@ packets one at a time, so a stalled packet does hold its buffer and head-of-line
 blocking is possible. Deadlock freedom instead comes from the deterministic XY
 scheme itself: by always routing in the X dimension before the Y dimension it
 forbids the turn patterns that would create a cyclic dependency between routers,
-which is provably deadlock-free on a mesh. Virtual channels would be the tool to
-reach for only if the routing were made adaptive, or to reduce head-of-line
-blocking for higher throughput.
+which is provably deadlock-free on a mesh. The argument relies on every router
+output being an independent resource, which is why each output has its own
+arbiter and output register (see [Router](#router)): a packet waiting for one
+output never holds up a packet heading to another. Virtual channels would be
+the tool to reach for only if the routing were made adaptive, or to reduce
+head-of-line blocking for higher throughput.
 
 ## Router
 
-![mesh](docs/router_arch.svg)
+![router](docs/router_per_output_arb.svg)
 
-The router datapath in `router.sv` is organized as a small pipeline with three
+The router datapath in `router.sv` is organized as a small pipeline with four
 main stages:
 
 1. **Input buffering (5 independent FIFOs):**
@@ -118,17 +121,10 @@ main stages:
     (`i_<port>Valid && o_<port>Ready`) and exposes:
     - `fifoHasPacket` to indicate non-empty status
     - `fifoReadData` as the head packet
-    - `fifoReadEn` from the arbiter to pop one packet
+    - `fifoReadEn` from the output that forwards the head packet
 
-2. **Arbitration (single winner each cycle):**
-    A central round-robin arbiter observes all `fifoHasPacket` signals and
-    chooses one input FIFO. It outputs:
-    - `packet` (selected head-of-line packet)
-    - `packetIsValid`
-    - one-hot `fifoReadEn`
-
-3. **Decode + XY route selection:**
-    The selected packet destination is decoded from the low bits:
+2. **Decode + XY route selection (per input FIFO):**
+    The destination of every FIFO head packet is decoded from the low bits:
     - `destinationCol = packet[COORD_WIDTH-1:0]`
     - `destinationRow = packet[2*COORD_WIDTH-1:COORD_WIDTH]`
 
@@ -137,7 +133,8 @@ main stages:
     are no NI IDs) but are not inspected by the router — they are carried transparently for use by
     the destination NI.
 
-    Routing policy is deterministic XY:
+    Routing policy is deterministic XY, so each head packet requests exactly
+    one output (`requestToOutput`):
     - If `destinationCol > ROUTER_COL`: send **East**
     - If `destinationCol < ROUTER_COL`: send **West**
     - If `destinationCol == ROUTER_COL` and `destinationRow > ROUTER_ROW`: send
@@ -146,6 +143,18 @@ main stages:
        **North**
     - If row and column both match local coordinates: send to local **NI**
 
+3. **Arbitration (one arbiter per output):**
+    Each of the five outputs has its own `arbiter`. It grants one of the input
+    FIFOs requesting that output in round-robin order and muxes the granted
+    head packet onto the output (together the five arbiters form a 5x5
+    crossbar). The outputs arbitrate in parallel, so packets heading to
+    different outputs are forwarded in the same cycle.
+
+4. **Output register (per output):**
+    The granted packet is loaded into the output register (`outputLoad`)
+    whenever the register is empty or is being emptied by a handshake in the
+    same cycle. A load pops the granted FIFO.
+
 ### Router Interface Behavior
 
 - **Ingress flow control:** each input has backpressure from FIFO-full state,
@@ -153,9 +162,14 @@ main stages:
 - **Egress signaling:** outputs (`o_east`, `o_west`, `o_north`, `o_south`,
    `o_ni`) and their valid signals are registered, giving stable cycle-based
    handshake behavior.
-- **Arbiter advance condition:** the arbiter advances only after a real output
-   transfer occurs, i.e. when any `o_<out>Valid && i_<out>Ready` is true. This
-   prevents dropping packets when downstream is stalled.
+- **Throughput:** every output forwards one packet per cycle while its
+   downstream keeps accepting, and all five outputs can forward in the same
+   cycle (up to 5 packets per cycle per router).
+- **Backpressure:** a stalled output keeps its packet and its grant; only the
+   input FIFOs waiting for that output are blocked. A FIFO is popped only when
+   its head packet moves into an output register, so no packet is dropped.
+   Head-of-line blocking still exists within a FIFO: packets behind a blocked
+   head packet wait even if their own output is free.
 
 ## Switching and Flow Control
 
@@ -385,7 +399,7 @@ transactions and their responses stay cleanly separated by construction:
    request packets are held in the mesh by router/FIFO back-pressure until the
    target is free.
 2. **Arbitrated in the mesh.** Where two packets contend for the same router
-   output link, the router's round-robin arbiter grants one and back-pressures
+   output link, that output's round-robin arbiter grants one and back-pressures
    the other — packets are serialized hop-by-hop rather than colliding.
 3. **Source-routed responses.** Each request carries its originator's
    coordinates (`SrcRow`/`SrcCol`) and, when enabled, `srcNiId`. The target

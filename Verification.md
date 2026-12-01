@@ -125,8 +125,9 @@ delivered. Any unexpected payload at the destination causes an immediate FAIL.
 
 The key stress this exercises is arbiter fairness and contention at intermediate
 routers. Multiple packets share East/West links toward column 1 and North/South
-links toward row 1, so the round-robin arbiter inside each hop router must
-resolve collisions without dropping or duplicating any packet.
+links toward row 1, so the round-robin arbiter of each contended output in
+each hop router must resolve collisions without dropping or duplicating any
+packet.
 
 **What it covers:**
 - Simultaneous multi-source injection.
@@ -1211,7 +1212,8 @@ unrelated to each other and to the fabric.
 
 ### router
 
-The `router` (with its `arbiter`, `roundRobinArbiter` and five
+The `router` (with its five per-output `arbiter`s, their `roundRobinArbiter`s
+and five
 `synchronousFifo`s) is proven with JasperGold FPV. Unlike the directed tests,
 the proof holds for **every** possible input sequence: all input packets,
 valids and downstream readys are left unconstrained.
@@ -1232,7 +1234,9 @@ Logs (`jg.log`, property summary and coverage report) are written to
 
 What is proven, in summary: valid/ready output behaviour, XY routing on every
 output, no packet loss/duplication/corruption (via a symbolic tracked packet),
-round-robin fairness and work-conserving forward progress.
+per-output round-robin fairness and work-conserving forward progress at one
+packet per cycle per output. Covers show all five outputs forwarding in the
+same cycle and each output forwarding on consecutive cycles.
 
 The full list of assumptions, assertions, covers and results is in the
 [router formal verification plan](https://github.com/tms4517/networkOnChip/blob/main/tb/formal/router/router_fv_plan.md).

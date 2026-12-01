@@ -18,11 +18,11 @@ them.
 
 - **[mesh.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/mesh.sv):** Builds the 2D router array and wires router-to-router links (North/South/East/West).
 
-- **[router.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/router.sv):** Per-node router datapath with 5 ingress channels (NI + 4 neighbors), 5 egress channels, deterministic XY routing decode, and handshake-based forwarding.
+- **[router.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/router.sv):** Per-node router datapath with 5 ingress channels (NI + 4 neighbors), 5 egress channels, per-input XY routing decode, one arbiter per output (5x5 crossbar), and registered handshake-based outputs that each forward one packet per cycle.
 
-- **[arbiter.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/arbiter.sv):** Selects one non-empty input FIFO per cycle, multiplexes its packet, and generates FIFO pop enables only after downstream acceptance.
+- **[arbiter.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/arbiter.sv):** Arbiter for one router output. Grants one of the input FIFOs requesting that output, multiplexes its packet, and pops the granted FIFO when the packet is loaded into the output register. A router instantiates five.
 
-- **[roundRobinArbiter.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/roundRobinArbiter.sv):** Fair grant generator used by `arbiter.sv`; rotates priority after acknowledged transfers and holds grant stable until acknowledged.
+- **[roundRobinArbiter.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/roundRobinArbiter.sv):** Fair grant generator used by `arbiter.sv`; rotates priority after acknowledged loads and holds grant stable until acknowledged.
 
 - **[synchronousFifo.sv](https://github.com/tms4517/networkOnChip/blob/main/rtl/fabric/synchronousFifo.sv):** Parameterized single-clock FIFO used at router inputs for buffering and backpressure, with pointer-based full/empty detection.
 
@@ -79,7 +79,7 @@ Boundary routers are explicitly tied off (no wraparound links):
 
 ## Routers
 
-![ingress_flow](docs/ingress_flow.svg)
+![router](docs/router_per_output_arb.svg)
 
 Each router has 5 ingress channels and 5 egress channels:
 `NI`, `North`, `South`, `East`, and `West`.
@@ -105,7 +105,8 @@ losing packets.
 ### Ingress Buffering
 
 Each of the 5 ingress ports feeds its own independent `synchronousFifo`. In the
-diagram above, only a single ingress source and FIFO has been shown. The flow of packets to the FIFOs is as follows:
+diagram above, the five FIFOs are drawn as one stack (`N = 5`) and buses carry
+one entry per port (`[5]`). The flow of packets to the FIFOs is as follows:
 
 1. **Ingress → FIFO write:**
    - Each ingress port (e.g., `i_ni`, `i_north`, etc.) delivers a packet
@@ -114,96 +115,98 @@ diagram above, only a single ingress source and FIFO has been shown. The flow of
    - When `i_<>Valid && o_<>Ready` are both high, the packet is written into
      the corresponding FIFO at the rising clock edge.
 
-2. **FIFO output → Arbiter inputs:**
+2. **FIFO output → XY route decode:**
    - Each FIFO outputs:
      - `fifoReadData`: the head-of-line (oldest) packet.
      - `fifoHasPacket`: asserted when FIFO is non-empty.
-   - All five `fifoHasPacket` signals are collected and presented to a single
-     `arbiter` module as a request vector.
-   - All five `fifoReadData` buses are also multiplexed to the arbiter.
+   - The destination row/column of every head packet is compared with
+     `ROUTER_ROW`/`ROUTER_COL`, giving a request for exactly one output.
+   - The requests are regrouped per output (`requestToOutput[output][input]`)
+     so each output's arbiter sees the input FIFOs that want it.
 
 ### Arbitration
 
-**Arbiter selection:**
-   - The arbiter uses a round-robin policy to select one input FIFO per cycle
-     (via `roundRobinArbiter`), ensuring fairness across all five ingress
-     sources.
-   - A grant identifies exactly one FIFO whose head-of-line packet is presented
-     on the shared `packet` bus.
-   - While downstream is stalled, the grant is held (not rotated), so the same
-     packet remains selected and visible.
-   - The grant rotates only after an acknowledged transfer (`Valid && Ready`),
-     which prevents skipping over blocked traffic and preserves fairness.
-   - For the granted FIFO, the arbiter:
-     - Multiplexes its `fifoReadData` onto the output `packet` bus.
-     - Asserts `o_packetIsValid` (only if the granted FIFO is non-empty).
-     - Asserts one-hot `fifoReadEn` only when `i_arbiterReady` is high.
-   - Because `fifoReadEn` is gated by `i_arbiterReady`, a FIFO entry is popped
-     only when the packet is actually accepted by an output interface, avoiding
-     premature pops during backpressure.
+**One arbiter per output:**
+   - Each output (`NI`, `North`, `South`, `East`, `West`) has its own
+     `arbiter`. The five arbiters work in parallel, so packets heading to
+     different outputs are forwarded in the same cycle.
+   - Each arbiter uses a round-robin policy (via `roundRobinArbiter`) to grant
+     one of the input FIFOs requesting its output, ensuring fairness between
+     inputs that compete for the same output.
+   - The granted FIFO head is multiplexed onto `o_packet`, and
+     `o_packetIsValid` is asserted while the granted FIFO still requests this
+     output.
+   - While the output is stalled, the grant is held (not rotated), so the same
+     packet stays selected.
 
-**Arbitration timeline (conceptual):**
-1. One or more FIFOs have `fifoHasPacket=1`.
+**Output register and FIFO pop:**
+   - `outputLoad = outputPacketIsValid && (!o_<>Valid || i_<>Ready)`: the
+     granted packet is loaded into the output register when the register is
+     empty, or is being emptied by a handshake in the same cycle.
+   - `outputLoad` acknowledges the arbiter (`i_load`), which rotates the
+     round-robin priority and pops the granted FIFO (`o_fifoReadEn`). Each FIFO
+     is popped by at most one output, because its head requests one output.
+   - The packet then waits in the output register until
+     `o_<>Valid && i_<>Ready`. Because a new packet is loaded in the same cycle
+     the register empties, each output forwards one packet per cycle.
+
+**Arbitration timeline (conceptual), per output:**
+1. One or more FIFO heads request the output.
 2. Round-robin chooses one requester as `grant`.
-3. The selected FIFO head appears on `packet`, and `o_packetIsValid=1`.
-4. If no egress handshake occurs, `i_arbiterReady=0`: grant is held and no FIFO
-   is popped.
-5. When an egress handshake occurs, `i_arbiterReady=1`: the granted FIFO pops,
-   and round-robin advances for the next arbitration.
-
-Only the selected egress asserts its `o_<>Valid`; all other egress valids remain
-deasserted for that packet, so one packet targets one output port at a time.
+3. The selected FIFO head appears on `o_packet`, and `o_packetIsValid=1`.
+4. If the output register is full and not being emptied, `outputLoad=0`: grant
+   is held and no FIFO is popped.
+5. Otherwise `outputLoad=1`: the packet moves into the output register, the
+   granted FIFO pops, and round-robin advances.
 
 **Example: Ingress Valid to Egress Handshake**
 
 The timing below shows one packet entering from NI (`i_niValid`) and being
 routed to the East port. It includes one cycle of downstream backpressure
-(`i_eastReady=0`) to show how the arbiter holds grant and delays FIFO pop until
-an actual transfer.
+(`i_eastReady=0`) to show the packet waiting in the East output register.
 
 ![ingress_flow](docs/ingressToEgress.svg)
 
 <!-- ```wavedrom
 { "signal": [
-  {"name":"clk",             "wave":"p......"},
-  {"name":"i_niValid",        "wave":"01....."},
-  {"name":"o_niReady",        "wave":"1......"},
-  {"name":"niFifoWriteEn",    "wave":"01....."},
-  {"name":"niFifoHasPacket",  "wave":"0.1...."},
-  {"name":"grant[NI]",        "wave":"0..1..."},
-  {"name":"packetIsValid",    "wave":"0..1..."},
-  {"name":"o_eastValid",      "wave":"0...11."},
-  {"name":"i_eastReady",      "wave":"0...01."},
-  {"name":"packetForwarded",  "wave":"0....10"},
-  {"name":"fifoReadEn[NI]",   "wave":"0....10"}
+  {"name":"clk",                        "wave":"p......."},
+  {"name":"i_niValid",                  "wave":"010....."},
+  {"name":"o_niReady",                  "wave":"1......."},
+  {"name":"niFifoWriteEn",              "wave":"010....."},
+  {"name":"niFifoHasPacket",            "wave":"0.1.0..."},
+  {"name":"requestToOutput[EAST][NI]",  "wave":"0.1.0..."},
+  {"name":"outputPacketIsValid[EAST]",  "wave":"0..10..."},
+  {"name":"outputLoad[EAST]",           "wave":"0..10..."},
+  {"name":"fifoReadEn[NI]",             "wave":"0..10..."},
+  {"name":"o_eastValid",                "wave":"0...1.0."},
+  {"name":"i_eastReady",                "wave":"0....10."}
 ],
-  "head": {"text":"C0   C1   C2   C3   C4   C5   C6"}
+  "head": {"tick": 0}
 }
 ``` -->
 
 Cycle-by-cycle explanation:
 
-1. **C1 (ingress handshake):** `i_niValid=1` and `o_niReady=1`, so
+1. **Cycle 1 (ingress handshake):** `i_niValid=1` and `o_niReady=1`, so
   `niFifoWriteEn=1` and the packet is written into NI FIFO at the clock edge.
-2. **C2 (packet becomes requestable):** `niFifoHasPacket=1`; the arbiter can
-  now select NI.
-3. **C3 (arbiter selects NI):** `grant[NI]=1` and `packetIsValid=1`, so the
-  selected packet is now presented to routing logic.
-4. **C4 (egress valid, still stalled):** East is the selected direction, so
-  `o_eastValid=1`, but `i_eastReady=0`; no transfer completes yet.
-5. **C5 (accepted transfer):** `o_eastValid=1` and `i_eastReady=1` in the same
-  cycle; router asserts `packetForwarded=1`.
-6. **C5 consequence for arbiter/FIFO:** `packetForwarded` drives arbiter
-  ready/ack, so `fifoReadEn[NI]=1` in this accepted-transfer cycle and the NI
-  FIFO is popped at the edge.
-7. **C6 onward (next arbitration):** after the acknowledged transfer, the
-  round-robin arbiter can rotate to the next requester.
+2. **Cycle 2 (route decode):** `niFifoHasPacket=1`; the head packet's
+  destination is east of this router, so it requests the East output
+  (`requestToOutput[EAST][NI]=1`).
+3. **Cycle 3 (grant and load):** the East arbiter grants NI, so
+  `outputPacketIsValid[EAST]=1`. The East output register is empty, so
+  `outputLoad[EAST]=1`: the packet is loaded into the register and the NI FIFO
+  is popped (`fifoReadEn[NI]=1`) at the edge.
+4. **Cycle 4 (egress valid, stalled):** `o_eastValid=1`, but `i_eastReady=0`;
+  the packet waits in the output register.
+5. **Cycle 5 (accepted transfer):** `o_eastValid=1` and `i_eastReady=1` in the
+  same cycle; the packet is transferred. Had another packet been waiting for
+  East, it would have been loaded in this same cycle.
 
 Notes:
 
 - `niFifoWriteEn` is not a top-level port; it is the internal write-enable
   condition (`i_niValid && o_niReady`) shown for clarity.
-- In this specific waveform, `i_niValid` remains high after C1 (`01.....`),
-  so additional ingress writes could occur while `o_niReady` stays high.
-- `packetForwarded` and `fifoReadEn[NI]` pulse only on the real egress
-  ready/valid handshake, which is why blocked egress does not pop FIFO data.
+- The FIFO is popped when the packet moves into the output register, not on
+  the egress handshake; the output register holds the packet during
+  backpressure, so no packet is lost.
+- While East is stalled, the other four outputs keep forwarding.
