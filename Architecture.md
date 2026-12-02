@@ -289,7 +289,8 @@ fields collapse to zero width and add no overhead.
 Sits between an APB master and a router NI port. On every APB access phase it:
 1. Decodes the address against a configurable address map (`ADDR_MAP`) to
    determine the destination router coordinates, and — when
-   `MAX_NI_PER_ROUTER > 1` — the destination NI ID (`dstNiId`).
+   `MAX_NI_PER_ROUTER > 1` — the destination NI ID (`dstNiId`). All initiator
+   NIs reject an `ADDR_MAP` with overlapping ranges at elaboration.
 2. Packs the APB fields (PADDR, PWDATA, PWRITE, PSTRB) into the payload.
 3. Assembles the full packet with source coordinates (`SRC_ROW`/`SRC_COL`
    parameters), the decoded destination coordinates, and — when NI IDs are
