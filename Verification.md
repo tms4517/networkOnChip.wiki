@@ -538,7 +538,11 @@ NI output with the expected payload fields intact. A four-entry address map
 routes each transaction to a different destination router based on the AHB
 address.
 
-Four back-to-back AHB writes are issued (all `HSIZE = 2`, 32-bit, `HTRANS = NONSEQ`):
+Eight AHB writes are issued (all `HSIZE = 2`, 32-bit, `HTRANS = NONSEQ`). Tests
+0–3 return the bus to IDLE between transfers; tests 4–7 repeat the four
+destinations (data `0x11111111`..`0x44444444`) back-to-back, driving each
+address phase in the cycle the previous data phase completes, as a pipelined
+AHB manager does:
 
 | Test | Address | Write Data | Destination |
 |------|---------|------------|-------------|
@@ -1151,6 +1155,17 @@ values written by the others to prove cross-protocol sharing of one endpoint:
 | 11 | CPU (AXI) | Read | `0x8` | — | `0xDDDD_2222` (IO-written) |
 
 Each test passes only when all **12** checks succeed.
+
+Two tests add checks on top of the shared sequence:
+
+- **`nocBridgeIntegration1` (13 checks):** the APB slave flags any read that
+  arrives with a non-zero `PSTRB`; APB4 requires `PSTRB` low on reads. The IO
+  master deliberately drives `PSTRB = 0xF` on its reads.
+- **`nocBridgeIntegration2` (20 checks):** the AHB slave writes only the byte
+  lanes selected by `HSIZE`/`HADDR[1:0]`. A CPU byte write (`WSTRB = 0010`) and
+  an IO halfword write (`PSTRB = 1100`) must leave the other bytes intact, and
+  strobes AHB cannot express (`WSTRB = 0101`, `PSTRB = 0000`) must return
+  `SLVERR`/`PSLVERR` without changing the register.
 
 **What they cover:**
 - Opcode tagging at the initiator node and opcode decode/demux at the target wrapper.

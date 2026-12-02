@@ -44,7 +44,8 @@ such requirement must be handled above the NoC.
 Each initiator NI decodes the address with a linear search over
 `NUM_ADDR_MAP_ENTRIES` entries (default `GRID_WIDTH * GRID_WIDTH`), using two
 32-bit comparators per entry. Area and decode delay grow with the size of the
-map. Overlapping `ADDR_MAP` entries are rejected at elaboration.
+map. Overlapping, empty or out-of-range `ADDR_MAP` entries are rejected at
+elaboration.
 
 ## Verification gaps
 

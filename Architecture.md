@@ -290,7 +290,9 @@ Sits between an APB master and a router NI port. On every APB access phase it:
 1. Decodes the address against a configurable address map (`ADDR_MAP`) to
    determine the destination router coordinates, and — when
    `MAX_NI_PER_ROUTER > 1` — the destination NI ID (`dstNiId`). All initiator
-   NIs reject an `ADDR_MAP` with overlapping ranges at elaboration.
+   NIs reject an `ADDR_MAP` at elaboration if two ranges overlap, a range is
+   empty (`baseAddr > endAddr`), or a destination lies outside the mesh
+   (`dstRow`/`dstCol >= GRID_WIDTH`) or port (`dstNiId >= MAX_NI_PER_ROUTER`).
 2. Packs the APB fields (PADDR, PWDATA, PWRITE, PSTRB) into the payload.
 3. Assembles the full packet with source coordinates (`SRC_ROW`/`SRC_COL`
    parameters), the decoded destination coordinates, and — when NI IDs are
@@ -529,12 +531,15 @@ The AHB-Lite payload is `71` bits, encoded (MSB-first) as:
 
 ```text
 ST_IDLE → ST_SETUP
-  ├─ miss → ST_ERR1 → ST_ERR2 → ST_IDLE
-  └─ hit  → ST_SEND → ST_WAIT → ST_OKAY / ST_ERR1 → ST_IDLE
+  ├─ miss → ST_ERR1 → ST_ERR2 → ST_IDLE / ST_SETUP
+  └─ hit  → ST_SEND → ST_WAIT → ST_OKAY / ST_ERR1 → ST_IDLE / ST_SETUP
 ```
 
-- `ST_IDLE` samples the address phase (`HSEL && HREADY && HTRANS[1]`) and enters
-  the data phase; `ST_SETUP` captures `HWDATA` and routes to send or error.
+- The address phase (`HSEL && HREADY && HTRANS[1]`) is sampled whenever
+  `HREADYOUT` is high: in `ST_IDLE`, and in the completion cycle of the
+  previous transfer (`ST_OKAY`/`ST_ERR2`), where a pipelined manager presents
+  its next address. Either way the FSM enters the data phase; `ST_SETUP`
+  captures `HWDATA` and routes to send or error.
 - `ST_SEND` holds until the mesh accepts the request; reads and writes then
   wait in `ST_WAIT` for the response packet.
 - Error responses use the AHB-Lite two-cycle sequence (`ST_ERR1`/`ST_ERR2`:
@@ -762,8 +767,8 @@ side (driven by the corresponding base target NI acting as manager) and a
 |--------|--------------------|--------------|-----------------|
 | `axiLiteToApbBridge` | AXI4-Lite | APB | `WSTRB`→`PSTRB`, `PSLVERR`→`BRESP`/`RRESP` |
 | `ahbToApbBridge` | AHB-Lite | APB | `HSIZE`→`PSTRB`, `PSLVERR`→`HRESP` |
-| `axiLiteToAhbBridge` | AXI4-Lite | AHB-Lite | `HRESP`→`BRESP`/`RRESP` |
-| `apbToAhbBridge` | APB | AHB-Lite | `HRESP`→`PSLVERR` |
+| `axiLiteToAhbBridge` | AXI4-Lite | AHB-Lite | `WSTRB`→`HSIZE`/`HADDR[1:0]`, `HRESP`→`BRESP`/`RRESP` |
+| `apbToAhbBridge` | APB | AHB-Lite | `PSTRB`→`HSIZE`/`HADDR[1:0]`, `HRESP`→`PSLVERR` |
 | `ahbToAxiLiteBridge` | AHB-Lite | AXI4-Lite | `HSIZE`→`WSTRB`, `BRESP`/`RRESP`→`HRESP` |
 | `apbToAxiLiteBridge` | APB | AXI4-Lite | `PSTRB`→`WSTRB`, `BRESP`/`RRESP`→`PSLVERR` |
 
