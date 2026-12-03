@@ -48,6 +48,7 @@ the networkOnChip repository after generation.
 <outDir>/
   Makefile                lint, sim, synth, all, clean
   .svlint.toml            svlint rules used by `make lint`
+  architecture.md         Mermaid diagram of the generated NoC
   <config>.json           copy of the input configuration
   rtl/
     noc<ProjectName>.sv   generated top level (integrate this)
