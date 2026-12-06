@@ -47,3 +47,8 @@
    - [Running the generator](https://github.com/tms4517/networkOnChip/wiki/Auto-Configuration#running-the-generator)
    - [Writing a JSON configuration](https://github.com/tms4517/networkOnChip/wiki/Auto-Configuration#writing-a-json-configuration)
    - [Example: SoC with mixed AXI4-Lite and APB](https://github.com/tms4517/networkOnChip/wiki/Auto-Configuration#example-soc-with-mixed-axi4-lite-and-apb)
+6. [Constraints](https://github.com/tms4517/networkOnChip/wiki/Constraints)
+   - [Clock periods](https://github.com/tms4517/networkOnChip/wiki/Constraints#clock-periods)
+   - [What the SDC contains](https://github.com/tms4517/networkOnChip/wiki/Constraints#what-the-sdc-contains)
+   - [Clock domain crossings](https://github.com/tms4517/networkOnChip/wiki/Constraints#clock-domain-crossings)
+   - [Limitations](https://github.com/tms4517/networkOnChip/wiki/Constraints#limitations)
