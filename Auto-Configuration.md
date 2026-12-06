@@ -62,6 +62,9 @@ the networkOnChip repository after generation.
     <protocol>SlaveModel.sv register-file slave model per target protocol
   synth/
     yosys.ys              generic Yosys synthesis script
+    noc<ProjectName>.sdc  timing constraints: one clock per domain, all
+                          domains asynchronous, 40% IO delays per domain,
+                          Gray-pointer max delays per async FIFO
 ```
 
 To integrate the NoC into a design, compile `rtl/noc<ProjectName>.f` and
@@ -129,6 +132,7 @@ rejected):
 | `projectName` | string `[A-Za-z][A-Za-z0-9]*` | Top level is named `noc` + `projectName` with the first letter capitalised, e.g. `"Soc"` -> `nocSoc`. |
 | `gridWidth` | integer >= 2 | Mesh width. `2` gives a 2x2 mesh with 4 routers, `3` a 3x3 mesh with 9 routers. |
 | `fabricClock` | string (lowerCamelCase) | Clock domain the mesh runs on. It may be shared with initiators/targets or be a dedicated domain. |
+| `clockPeriods` | optional object | Clock period in ps per clock domain for the generated SDC, e.g. `{"fabric": 1000, "cpu": 800}`. Unlisted domains default to 1000 ps. |
 | `initiators` | non-empty list | Bus managers that issue requests into the NoC. |
 | `targets` | non-empty list | Peripherals that receive requests from the NoC. |
 
