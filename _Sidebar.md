@@ -52,3 +52,6 @@
    - [What the SDC contains](https://github.com/tms4517/networkOnChip/wiki/Constraints#what-the-sdc-contains)
    - [Clock domain crossings](https://github.com/tms4517/networkOnChip/wiki/Constraints#clock-domain-crossings)
    - [Limitations](https://github.com/tms4517/networkOnChip/wiki/Constraints#limitations)
+7. [Performance Testing](https://github.com/tms4517/networkOnChip/wiki/PerformanceTesting)
+   - [Metrics](https://github.com/tms4517/networkOnChip/wiki/Performance-Testing#metrics)
+   - [Baseline results](https://github.com/tms4517/networkOnChip/wiki/Performance-Testing#baseline-results)
